@@ -85,6 +85,7 @@ private:
     };
 
     Result dispatch_intent(const Intent& intent);
+    Result dispatch_plugin_property(const operation::SetPluginProperty& property);
     Result dispatch_plugin_result(const PluginResult& result);
     Result from_backend(const Outcome& outcome);
     std::optional<Intent> translate_operation(const operation::Operation& operation);

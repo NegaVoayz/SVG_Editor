@@ -239,6 +239,15 @@ struct SetPoints {
     std::vector<Shape::Point> value;
 };
 
+// Core attributes have typed alternatives above. A name outside that table is preserved as
+// plugin-owned text so the operation plugin for the target's frontend type can parse and
+// translate it. Standard entities still answer an unclaimed property with a typed failure.
+struct SetPluginProperty {
+    EntityRef node;
+    std::string name;
+    std::string value;
+};
+
 using SetProperty =
     std::variant<SetX, SetY, SetW, SetH, SetCx, SetCy, SetR, SetRx, SetRy, SetX1, SetY1,
                  SetX2, SetY2, SetDx, SetDy, SetStrokeWidth, SetWidth, SetHeight,
@@ -297,7 +306,7 @@ struct ExtensionOperation {
 
 using Operation =
     std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, SetProperty,
-                 Undo, Redo, Checkout, SetCanvas, Init, ShowTree, Show, ShowHistory, Zoom, Read,
-                 Save, ExtensionOperation>;
+                 SetPluginProperty, Undo, Redo, Checkout, SetCanvas, Init, ShowTree, Show,
+                 ShowHistory, Zoom, Read, Save, ExtensionOperation>;
 
 }  // namespace svg_editor::operation

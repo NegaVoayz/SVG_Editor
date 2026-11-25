@@ -92,6 +92,13 @@ struct PluginResult {
 using InterceptFunction = PluginResult (*)(const Intent& intent, BackendSession& session,
                                            Id anchor);
 
+// A plugin-owned setter receives the unresolved-name operation after the interpreter has
+// resolved its frontend entity to a durable backend anchor. The plugin parses the text
+// according to its own schema and returns backend edits, a refusal, or a report.
+using PropertyFunction =
+    PluginResult (*)(const operation::SetPluginProperty& property, BackendSession& session,
+                     Id anchor);
+
 struct ParsedOperationView {
     std::string_view phrase;
     std::span<const std::string> arguments;
@@ -121,6 +128,7 @@ struct OperationRegistration {
     std::string type_id;
     std::optional<ExtensionDeclaration> extension;
     InterceptFunction intercept = nullptr;
+    PropertyFunction set_property = nullptr;
 };
 
 class DataPluginSet {
@@ -174,8 +182,9 @@ inline bool OperationPluginSet::add(OperationRegistration registration) {
         warnings_.push_back("operation registration has an invalid plugin or type id");
         return false;
     }
-    if (!registration.extension && registration.intercept == nullptr) {
-        warnings_.push_back("operation registration has no parser or interceptor");
+    if (!registration.extension && registration.intercept == nullptr &&
+        registration.set_property == nullptr) {
+        warnings_.push_back("operation registration has no parser, interceptor, or property hook");
         return false;
     }
     if (registration.extension) {
@@ -198,6 +207,15 @@ inline bool OperationPluginSet::add(OperationRegistration registration) {
             if (existing.type_id == registration.type_id && existing.intercept != nullptr) {
                 warnings_.push_back("duplicate operation interceptor for " +
                                     registration.type_id);
+                return false;
+            }
+        }
+    }
+    if (registration.set_property != nullptr) {
+        for (const OperationRegistration& existing : registrations_) {
+            if (existing.type_id == registration.type_id &&
+                existing.set_property != nullptr) {
+                warnings_.push_back("duplicate plugin property hook for " + registration.type_id);
                 return false;
             }
         }

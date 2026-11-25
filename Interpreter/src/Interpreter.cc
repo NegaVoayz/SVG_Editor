@@ -502,6 +502,13 @@ void Interpreter::merge(OperationPluginSet& staged, const std::string& source) {
                             return existing.type_id == registration.type_id &&
                                    existing.intercept != nullptr;
                         });
+        const bool duplicate_property =
+            registration.set_property != nullptr &&
+            std::any_of(operations_.begin(), operations_.end(),
+                        [&](const OperationRegistration& existing) {
+                            return existing.type_id == registration.type_id &&
+                                   existing.set_property != nullptr;
+                        });
         const bool duplicate_extension =
             registration.extension &&
             std::any_of(operations_.begin(), operations_.end(),
@@ -509,7 +516,7 @@ void Interpreter::merge(OperationPluginSet& staged, const std::string& source) {
                             return existing.extension &&
                                    existing.extension->phrase == registration.extension->phrase;
                         });
-        if (duplicate_interceptor || duplicate_extension) {
+        if (duplicate_interceptor || duplicate_extension || duplicate_property) {
             warnings_.push_back(source + ": duplicate operation registration for '" +
                                 registration.type_id + "'; keeping the first");
             continue;
@@ -825,6 +832,10 @@ std::optional<Intent> Interpreter::translate_operation(const operation::Operatio
 }
 
 Result Interpreter::dispatch(const operation::Operation& operation) {
+    if (const auto* property = std::get_if<operation::SetPluginProperty>(&operation)) {
+        return dispatch_plugin_property(*property);
+    }
+
     if (const auto* extension = std::get_if<operation::ExtensionOperation>(&operation)) {
         const auto registration =
             std::find_if(operations_.begin(), operations_.end(),
@@ -858,6 +869,44 @@ Result Interpreter::dispatch(const operation::Operation& operation) {
                                   "operation could not be translated to backend work"}};
     }
     return dispatch_intent(*intent);
+}
+
+Result Interpreter::dispatch_plugin_property(const operation::SetPluginProperty& property) {
+    const ProjectionIndex visibility = build_index();
+    const std::optional<Id> anchor = visible_node(visibility, property.node);
+    if (!anchor) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "missing-entity",
+                                  "no such shape: " + quote_if_needed(property.node.id)}};
+    }
+    const std::optional<ir::Entity> target = entity_for(*anchor);
+    if (!target) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "missing-entity",
+                                  "no such shape: " + quote_if_needed(property.node.id)}};
+    }
+
+    Session session{*this};
+    for (const OperationRegistration& registration : operations_) {
+        if (registration.type_id != target->type || registration.set_property == nullptr) {
+            continue;
+        }
+        try {
+            const PluginResult result = registration.set_property(property, session, *anchor);
+            if (result.disposition == Disposition::Pass) continue;
+            return dispatch_plugin_result(result);
+        } catch (const std::exception& error) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{registration.plugin_id, "exception", error.what()}};
+        } catch (...) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{registration.plugin_id, "exception",
+                                      "plugin property translation failed"}};
+        }
+    }
+    return Result{ir::ResultKind::Unknown,
+                  ir::Failure{"", "unknown-attribute",
+                              "unknown attribute: " + quote_if_needed(property.name)}};
 }
 
 Result Interpreter::dispatch_plugin_result(const PluginResult& result) {

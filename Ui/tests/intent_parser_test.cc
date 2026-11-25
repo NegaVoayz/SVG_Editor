@@ -43,6 +43,7 @@ using SetText = op::SetText;
 using SetContent = op::SetContent;
 using SetTransform = op::SetTransform;
 using SetFill = op::SetFill;
+using SetPluginProperty = op::SetPluginProperty;
 using Show = op::Show;
 using ShowTree = op::ShowTree;
 using ShowHistory = op::ShowHistory;
@@ -386,9 +387,12 @@ int main() {
     if (holds<SetTransform>(empty_transform)) CHECK(is_identity(as<SetTransform>(empty_transform).value));
 
     const Request unknown_attribute = parse("set box colour red");
-    CHECK(refuses(unknown_attribute));
-    if (refuses(unknown_attribute)) {
-        CHECK(complaint(unknown_attribute) == "error: unknown attribute: colour");
+    CHECK(holds<SetPluginProperty>(unknown_attribute));
+    if (holds<SetPluginProperty>(unknown_attribute)) {
+        const SetPluginProperty& property = as<SetPluginProperty>(unknown_attribute);
+        CHECK(property.node.id == "box");
+        CHECK(property.name == "colour");
+        CHECK(property.value == "red");
     }
 
     // a name the table knows but this node does not carry gets past the front end: whether

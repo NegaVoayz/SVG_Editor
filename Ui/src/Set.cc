@@ -1,7 +1,5 @@
-// `set <id> <attribute> <value>`: the attribute is the one word of the front end that
-// decides a value's syntax rather than its place in the line. One row per attribute, so a
-// word is either in this table or refused by the one place that knows the table; the type
-// in the row is what makes the line a typed intent without a switch over attribute names.
+// `set <id> <attribute> <value>`: known core attributes use typed rows below. Any other
+// name remains a frontend operation so an operation plugin can own its value syntax.
 #include "Set.hh"
 
 #include <cstddef>
@@ -11,7 +9,6 @@
 #include <vector>
 
 #include "Command.hh"
-#include "Quoting.hh"
 #include "SvgValue.hh"
 
 namespace {
@@ -132,7 +129,7 @@ Request parse_set(const Words& words) {
     for (const AttributeReader& attribute : attributes) {
         if (attribute.name == words[2]) return attribute.read(node, words[3]);
     }
-    throw ParseFailed{"error: unknown attribute: " + quote_if_needed(words[2])};
+    return op::Operation{op::SetPluginProperty{node, words[2], words[3]}};
 }
 
 void register_set_command(CoreCommandRegistry& commands) {
