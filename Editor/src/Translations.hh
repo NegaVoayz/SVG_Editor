@@ -38,6 +38,9 @@ template<> Outcome Editor::handle<SetCanvas>(const SetCanvas& intent);
 // and its attributes are answered by overloads in that file rather than by this list.
 template<> Outcome Editor::handle<Set>(const Set& intent);
 
+// Set.cc also owns the backend-only metadata operation used by interpreter plugins.
+template<> Outcome Editor::handle<SetModelKind>(const SetModelKind& intent);
+
 // History.cc: the edits that are not of the tree at all.
 template<> Outcome Editor::handle<Undo>(const Undo& intent);
 template<> Outcome Editor::handle<Redo>(const Redo& intent);

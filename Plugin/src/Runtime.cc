@@ -76,8 +76,9 @@ Function function_pointer(HMODULE module, std::string_view name) {
 }  // namespace
 
 PluginRuntime::PluginRuntime(Document& document, Planner& planner,
+                             interpreter::Interpreter& interpreter,
                              std::span<const std::string_view> reserved_names)
-    : document_(document), planner_(planner) {
+    : document_(document), planner_(planner), interpreter_(interpreter) {
     reserved_names_.reserve(reserved_names.size());
     for (const std::string_view name : reserved_names) reserved_names_.emplace_back(name);
 }
@@ -167,17 +168,24 @@ void PluginRuntime::load(const std::filesystem::path& directory) {
             continue;
         }
 
-        const RegisterFunction register_commands = function_pointer<RegisterFunction>(module, register_symbol);
-        if (register_commands == nullptr) {
-            warnings_.push_back(path.filename().string() + ": missing " +
-                                std::string{register_symbol});
+        const RegisterFunction register_commands =
+            function_pointer<RegisterFunction>(module, register_symbol);
+        const RegisterDataFunction register_data =
+            function_pointer<RegisterDataFunction>(module, register_data_symbol);
+        const RegisterOperationsFunction register_operations =
+            function_pointer<RegisterOperationsFunction>(module, register_operations_symbol);
+        if (register_commands == nullptr && register_data == nullptr && register_operations == nullptr) {
+            warnings_.push_back(path.filename().string() + ": no registration entry point");
             FreeLibrary(module);
             continue;
         }
-
         CommandSet staged;
+        interpreter::DataPluginSet staged_data;
+        interpreter::OperationPluginSet staged_operations;
         try {
-            register_commands(staged);
+            if (register_commands != nullptr) register_commands(staged);
+            if (register_data != nullptr) register_data(staged_data);
+            if (register_operations != nullptr) register_operations(staged_operations);
         } catch (const std::exception& failure) {
             warnings_.push_back(path.filename().string() + ": registration failed: " + failure.what());
             FreeLibrary(module);
@@ -189,6 +197,8 @@ void PluginRuntime::load(const std::filesystem::path& directory) {
         }
 
         merge(staged, path);
+        interpreter_.merge(staged_data, path.filename().string());
+        interpreter_.merge(staged_operations, path.filename().string());
         modules_.push_back(NativeModule{module});
     }
 #else
@@ -197,6 +207,8 @@ void PluginRuntime::load(const std::filesystem::path& directory) {
 }
 
 bool PluginRuntime::has_command(std::string_view name) const { return commands_.find(name) != nullptr; }
+
+bool PluginRuntime::has_create_box() const { return interpreter_.has_create_box(); }
 
 std::string PluginRuntime::help() const {
     if (commands_.commands().empty()) return {};
@@ -224,6 +236,10 @@ Outcome PluginRuntime::invoke(ParsedCommandView command) {
     } catch (...) {
         return refused(Kind::Unknown, fault::PluginError{registration->name, "command failed"});
     }
+}
+
+interpreter::Result PluginRuntime::invoke(const operation::CreateBox& box) {
+    return interpreter_.dispatch(operation::Operation{box});
 }
 
 std::filesystem::path PluginRuntime::executable_plugins_directory() {

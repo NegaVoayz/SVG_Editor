@@ -95,7 +95,6 @@ private:
     Subtree new_element(const CreatePolygon& intent) const;
     Subtree new_element(const CreateText& intent) const;
     Subtree new_element(const CreateGroup& intent) const;
-    Subtree new_element(const CreateBox& intent) const;
 
     // One create for every kind: the id has to be free, the element goes last among the
     // children of the parent the instruction named, and the body is written once. Which

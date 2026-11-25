@@ -98,13 +98,6 @@ std::optional<Refusal> dimension_problem(const CreateText& intent) {
 
 std::optional<Refusal> dimension_problem(const CreateGroup&) { return std::nullopt; }
 
-std::optional<Refusal> dimension_problem(const CreateBox& intent) {
-    if (std::optional<Refusal> problem = finite_length("x", intent.x)) return problem;
-    if (std::optional<Refusal> problem = finite_length("y", intent.y)) return problem;
-    if (std::optional<Refusal> problem = nonnegative("width", intent.width)) return problem;
-    return nonnegative("height", intent.height);
-}
-
 std::optional<Refusal> subtree_id_problem(const Transaction& transaction, const Subtree& subtree,
                                           std::unordered_set<std::string>& seen) {
     if (std::holds_alternative<SVGNode>(subtree.payload)) {
@@ -169,23 +162,6 @@ Subtree Editor::new_element(const CreateText& intent) const {
     text.child_attr = ChildAttr{};  // an empty child list, filled when children arrive
     return Subtree{element(intent.id, std::move(text)),
                    {Subtree{characters(intent.content), {}}}};
-}
-
-Subtree Editor::new_element(const CreateBox& intent) const {
-    Node group = element(intent.id, Container{ChildAttr{}, Container::Group{std::string{"box"}}});
-    Node outline =
-        element(intent.id + "-rect", Shape{Shape::Rect{intent.x, intent.y, intent.width, intent.height}});
-    fill(outline, intent.fill);
-
-    Text label;
-    label.common.x = maybe_length_percentage(intent.x);
-    label.common.y = maybe_length_percentage(intent.y);
-    label.child_attr = ChildAttr{};
-    Subtree label_node{element(intent.id + "-label", std::move(label)),
-                       {Subtree{characters(intent.label), {}}}};
-
-    return Subtree{std::move(group),
-                   {Subtree{std::move(outline), {}}, std::move(label_node)}};
 }
 
 template<typename T>

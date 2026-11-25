@@ -415,6 +415,23 @@ set_tests_properties(cli_create_box_atomic PROPERTIES
     PASS_REGULAR_EXPRESSION "error: id already exists: status-rect"
     FAIL_REGULAR_EXPRESSION "g#status")
 
+# Box is now the first interpreter plugin. The frontend sees one typed entity while the
+# saved document still contains the group and its derived children.
+set_tests_properties(cli_create_box PROPERTIES PASS_REGULAR_EXPRESSION
+    "box#status created\nsvg \\(800 x 600 user units\\)\n.*box#status  x=10 y=20 w=120 h=40 label=Ready fill=#00ff00\n2  box#status created \\(HEAD\\)\n1  baseline")
+set_tests_properties(cli_box_label PROPERTIES
+    PASS_REGULAR_EXPRESSION "box#status updated: text=\"N\"")
+set_tests_properties(cli_box_ungroup PROPERTIES
+    PASS_REGULAR_EXPRESSION "error: plugin \"svg-editor\\.box\": cannot ungroup interpreted box")
+set_tests_properties(cli_box_marker PROPERTIES
+    PASS_REGULAR_EXPRESSION "box#status  parent=svg\n  x=0 y=0 w=10 h=10\n  label=L\nsvg \\(800 x 600 user units\\)\n.*box#status  x=0 y=0 w=10 h=10 label=L")
+set_tests_properties(cli_box_missing_label PROPERTIES
+    PASS_REGULAR_EXPRESSION
+        "error: plugin \"svg-editor\\.box\": box#b has no label child\nbox#b updated: fill=red"
+    FAIL_REGULAR_EXPRESSION "unknown attribute")
+set_tests_properties(cli_create_box_roundtrip PROPERTIES PASS_REGULAR_EXPRESSION
+    "saved to .*cli_box\\.svg \\(3 elements\\)\nread .*cli_box\\.svg \\(3 elements\\)\nbox#status updated: fill=blue\nerror: no such shape: status-rect")
+
 # The unit systems are never mixed: an inch does not add up with a centimetre, and the
 # answer says which of the two is which. WILL_FAIL cannot stand next to a pattern here -
 # ctest inverts the pattern when it is set - and the exit code of a refused instruction is

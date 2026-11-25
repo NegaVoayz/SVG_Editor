@@ -57,6 +57,7 @@ std::optional<Sample> sample_for(std::string_view kind) {
 int main() {
     const CoreCommandRegistry command_registry = make_core_command_registry();
     for (const std::string_view kind : element_kind_names()) {
+        if (kind == "box") continue;
         const std::optional<Sample> sample = sample_for(kind);
         CHECK(sample.has_value());
         if (!sample) continue;

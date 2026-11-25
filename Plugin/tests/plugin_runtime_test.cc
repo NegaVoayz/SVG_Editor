@@ -12,6 +12,7 @@
 #include "Outcome.hh"
 #include "Planner.hh"
 #include "PluginRuntime.hh"
+#include "Interpreter.hh"
 
 #ifndef SVG_EDITOR_PLUGIN_TEST_DIR
 #error "SVG_EDITOR_PLUGIN_TEST_DIR is required"
@@ -47,10 +48,11 @@ int main() {
     Editor editor{document};
     FileSystem files{document};
     Planner planner{document, editor, files};
+    svg_editor::interpreter::Interpreter interpreter{document, planner};
     CHECK(planner.dispatch(Init{}).ok());
 
     const std::array<std::string_view, 1> reserved{{"tree"}};
-    svg_editor::plugin::PluginRuntime runtime{document, planner, reserved};
+    svg_editor::plugin::PluginRuntime runtime{document, planner, interpreter, reserved};
     runtime.load(SVG_EDITOR_PLUGIN_TEST_DIR);
 
     CHECK(runtime.has_command("firstwin"));

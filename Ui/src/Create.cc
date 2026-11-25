@@ -13,10 +13,13 @@
 
 #include "Command.hh"
 #include "Exhaustive.hh"
+#include "Operation.hh"
 #include "Quoting.hh"
 #include "SvgValue.hh"
 
 namespace {
+
+namespace op = svg_editor::operation;
 
 // One kind: the word that names it, and what it makes of the id, the values and the place
 // the line named. The values are what follows the kind with `in <gid>` already off the end,
@@ -24,51 +27,51 @@ namespace {
 // is the one instruction the rest of the pipeline sees.
 struct ElementKind {
     std::string_view name;
-    Create (*build)(const std::string& id, const Words& values, const NodeRef& parent);
+    op::Operation (*build)(const std::string& id, const Words& values, const NodeRef& parent);
 };
 
-Create build_group(const std::string& id, const Words& values, const NodeRef& parent) {
+op::Operation build_group(const std::string& id, const Words& values, const NodeRef& parent) {
     expect(values.size(), 0, "create g takes '<id> [in <gid>]'");
-    return CreateGroup{id, parent};
+    return op::Operation{Intent{Create{CreateGroup{id, parent}}}};
 }
 
-Create build_rect(const std::string& id, const Words& values, const NodeRef& parent) {
+op::Operation build_rect(const std::string& id, const Words& values, const NodeRef& parent) {
     expect_between(values.size(), 4, 5, "create rect takes '<id> <x> <y> <w> <h> [fill] [in <gid>]'");
     CreateRect intent{id, length_of(values[0]), length_of(values[1]), length_of(values[2]), length_of(values[3]),
                       std::nullopt};
     if (values.size() == 5) intent.fill = color_of(values[4]);
     intent.parent = parent;
-    return intent;
+    return op::Operation{Intent{Create{intent}}};
 }
 
-Create build_circle(const std::string& id, const Words& values, const NodeRef& parent) {
+op::Operation build_circle(const std::string& id, const Words& values, const NodeRef& parent) {
     expect_between(values.size(), 3, 4, "create circle takes '<id> <cx> <cy> <r> [fill] [in <gid>]'");
     CreateCircle intent{id, length_of(values[0]), length_of(values[1]), length_of(values[2]), std::nullopt};
     if (values.size() == 4) intent.fill = color_of(values[3]);
     intent.parent = parent;
-    return intent;
+    return op::Operation{Intent{Create{intent}}};
 }
 
-Create build_ellipse(const std::string& id, const Words& values, const NodeRef& parent) {
+op::Operation build_ellipse(const std::string& id, const Words& values, const NodeRef& parent) {
     expect_between(values.size(), 4, 5, "create ellipse takes '<id> <cx> <cy> <rx> <ry> [fill] [in <gid>]'");
     CreateEllipse intent{id,  length_of(values[0]), length_of(values[1]), length_of(values[2]),
                          length_of(values[3]), std::nullopt};
     if (values.size() == 5) intent.fill = color_of(values[4]);
     intent.parent = parent;
-    return intent;
+    return op::Operation{Intent{Create{intent}}};
 }
 
 // A line has no inside to fill, so the one colour it takes is its stroke.
-Create build_line(const std::string& id, const Words& values, const NodeRef& parent) {
+op::Operation build_line(const std::string& id, const Words& values, const NodeRef& parent) {
     expect_between(values.size(), 4, 5, "create line takes '<id> <x1> <y1> <x2> <y2> [stroke] [in <gid>]'");
     CreateLine intent{id,  length_of(values[0]), length_of(values[1]), length_of(values[2]),
                       length_of(values[3]), std::nullopt};
     if (values.size() == 5) intent.stroke = color_of(values[4]);
     intent.parent = parent;
-    return intent;
+    return op::Operation{Intent{Create{intent}}};
 }
 
-Create build_polygon(const std::string& id, const Words& values, const NodeRef& parent) {
+op::Operation build_polygon(const std::string& id, const Words& values, const NodeRef& parent) {
     expect_least(values.size(), 1,
                  "create polygon takes '<id> \"<x,y ...>\" [fill] [in <gid>]', or "
                  "'<id> <x> <y> ... [fill] [in <gid>]'");
@@ -105,24 +108,25 @@ Create build_polygon(const std::string& id, const Words& values, const NodeRef& 
         throw ParseFailed{"a polygon needs at least three coordinate pairs"};
     }
     intent.parent = parent;
-    return intent;
+    return op::Operation{Intent{Create{intent}}};
 }
 
-Create build_text(const std::string& id, const Words& values, const NodeRef& parent) {
+op::Operation build_text(const std::string& id, const Words& values, const NodeRef& parent) {
     expect(values.size(), 3, "create text takes '<id> <x> <y> \"content\" [in <gid>]'");
     CreateText intent{id, length_of(values[0]), length_of(values[1]), values[2]};
     intent.parent = parent;
-    return intent;
+    return op::Operation{Intent{Create{intent}}};
 }
 
-Create build_box(const std::string& id, const Words& values, const NodeRef& parent) {
+op::Operation build_box(const std::string& id, const Words& values, const NodeRef& parent) {
     expect_between(values.size(), 5, 6,
                    "create box takes '<id> <x> <y> <w> <h> \"label\" [fill] [in <gid>]'");
-    CreateBox intent{id, length_of(values[0]), length_of(values[1]), length_of(values[2]),
-                     length_of(values[3]), values[4], std::nullopt};
+    op::CreateBox intent{id, length_of(values[0]), length_of(values[1]), length_of(values[2]),
+                         length_of(values[3]), values[4], std::nullopt};
     if (values.size() == 6) intent.fill = color_of(values[5]);
     intent.parent = parent;
-    return intent;
+    return op::CreateBox{intent.id, intent.x, intent.y, intent.width, intent.height,
+                         intent.label, intent.fill, intent.parent, intent.parent_named};
 }
 
 // The kinds a `create` may name, in the order the help lists them. The array size is
@@ -140,8 +144,8 @@ constexpr auto kinds = std::to_array<ElementKind>({
 
 // Adding a member to Create must add its front-end row. The row's contents still need a
 // parse-and-dispatch test, but a kind cannot be added with no word for the user at all.
-static_assert(std::size(kinds) == std::variant_size_v<Create>,
-              "the create table must have one row per Create alternative");
+static_assert(std::size(kinds) == std::variant_size_v<Create> + 1,
+              "the create table must cover every backend and plugin-owned create alternative");
 
 constexpr auto kind_names = [] {
     std::array<std::string_view, kinds.size()> names;
@@ -172,18 +176,37 @@ Request parse_create(const Words& words) {
 
     for (const ElementKind& kind : kinds) {
         if (kind.name == words[1]) {
-            Create made = kind.build(id, values, parent);
+            op::Operation made = kind.build(id, values, parent);
             std::visit(
                 [parent_named](auto& create) {
                     using T = std::remove_cvref_t<decltype(create)>;
-                    if constexpr (requires { create.parent_named = parent_named; }) {
+                    if constexpr (std::is_same_v<T, Intent>) {
+                        if (std::holds_alternative<Create>(create)) {
+                            std::visit(
+                                [parent_named](auto& element) {
+                                    element.parent_named = parent_named;
+                                },
+                                std::get<Create>(create));
+                        }
+                    } else if constexpr (requires { create.parent_named = parent_named; }) {
                         create.parent_named = parent_named;
+                    } else if constexpr (std::is_same_v<T, op::Extension>) {
+                        // Extension targets are already parsed by their owning operation.
                     } else {
                         static_assert(always_false<T>, "a create intent has no parent_named field");
                     }
                 },
                 made);
-            return Intent{std::move(made)};
+            return std::visit(
+                [](auto&& value) -> Request {
+                    using T = std::remove_cvref_t<decltype(value)>;
+                    if constexpr (std::is_same_v<T, Intent> || std::is_same_v<T, op::CreateBox>) {
+                        return std::forward<decltype(value)>(value);
+                    } else {
+                        return ParseError{"error: unhandled create operation"};
+                    }
+                },
+                std::move(made));
         }
     }
     throw ParseFailed{"error: unknown shape type: " + quote_if_needed(words[1]) + " (is the plugin loaded?)"};

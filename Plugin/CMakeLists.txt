@@ -7,6 +7,7 @@ target_include_directories(PluginApi INTERFACE
 target_compile_features(PluginApi INTERFACE cxx_std_23)
 target_link_libraries(PluginApi
     INTERFACE
+        SvgEditor::InterpreterApi
         SvgEditor::Protocol
         SvgEditor::Model
         SvgEditor::Warnings)
@@ -16,6 +17,7 @@ add_library(SvgEditor::Plugin ALIAS Plugin)
 target_link_libraries(Plugin
     PUBLIC
         SvgEditor::PluginApi
+        SvgEditor::Interpreter
         SvgEditor::Planner
     PRIVATE
         SvgEditor::Warnings)

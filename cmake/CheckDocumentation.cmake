@@ -212,13 +212,13 @@ expect_cli("polygon"
     "polygon#tri  parent=svg\n  points=\"0,0 10,0 5,10\"\n  fill=#336699")
 expect_cli("box marker"
     "init; create box status 0 0 10 10 \"L\"; show status"
-    "g#status (box)  parent=svg")
+    "box#status  parent=svg\n  x=0 y=0 w=10 h=10\n  label=L")
 expect_cli("zoom"
     "init; create rect r 0 0 1 1; zoom 2; history"
     "zoom 2x")
 expect_cli("missing box label"
     "read ${SOURCE_DIR}/tests/fixtures/box-without-label.svg; set b content \"x\""
-    "error: composite g#b has no label child")
+    "error: plugin \"svg-editor.box\": box#b has no label child")
 expect_cli("escaped text"
     "init; create text t 0 0 \"a\\\"b\"; show t"
     "text=\"a\\\"b\"")

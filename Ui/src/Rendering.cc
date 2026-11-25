@@ -217,14 +217,6 @@ Words element_words(const ElementShape& element, const Transform& transform, con
     words.name = element.identity_attr.id.empty()
                      ? std::string{kind}
                      : std::string{kind} + "#" + quote_if_needed(element.identity_attr.id);
-    if (std::holds_alternative<ContainerShape>(element.data)) {
-        const ContainerShape& container = std::get<ContainerShape>(element.data);
-        if (std::holds_alternative<Container::Group>(container.specific)) {
-            const std::string& data_kind = std::get<Container::Group>(container.specific).data_kind;
-            if (!data_kind.empty()) words.name += " (" + data_kind + ")";
-        }
-    }
-
     // Details follow the order SvgWriter writes an element: identity, class, data, paint,
     // transform, then the character data inside it. `class` is a list of names, so it is
     // quoted whenever it has more than one.
@@ -814,4 +806,177 @@ std::string render(const ZoomView& view) { return "zoom " + number_text(view.fac
 std::string render(const PluginText& view) { return view.text; }
 
 std::string render(const Outcome& outcome) { return std::visit(OutcomeText{}, outcome.result); }
+
+namespace {
+
+std::string ir_value_text(const svg_editor::ir::Value& value) {
+    return std::visit(
+        [](const auto& item) -> std::string {
+            using T = std::remove_cvref_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, std::string>) return quote_if_needed(item);
+            else if constexpr (std::is_same_v<T, bool>) return item ? "true" : "false";
+            else if constexpr (std::is_same_v<T, std::int64_t>) return std::to_string(item);
+            else if constexpr (std::is_same_v<T, double>) return number_text(static_cast<float>(item));
+            else if constexpr (std::is_same_v<T, LengthPercentage>) return to_text(item);
+            else if constexpr (std::is_same_v<T, Paint>) return to_text(item);
+            else return transform_text(item);
+        },
+        value);
+}
+
+std::string ir_entity_name(const svg_editor::ir::Entity& entity) {
+    std::string text = entity.display_name.empty() ? entity.type : entity.display_name;
+    if (!entity.id.empty()) text += "#" + quote_if_needed(entity.id);
+    return text;
+}
+
+std::string ir_property_text(const svg_editor::ir::Property& property) {
+    if (property.name.empty() && std::holds_alternative<std::string>(property.value)) {
+        return std::get<std::string>(property.value);
+    }
+    if ((property.name == "xmlns" || property.name == "viewBox") &&
+        std::holds_alternative<std::string>(property.value)) {
+        return property.name + "=" + quoted(std::get<std::string>(property.value));
+    }
+    return (property.name.empty() ? std::string{} : property.name + "=") +
+           ir_value_text(property.value);
+}
+
+std::string ir_entity_details(const svg_editor::ir::Entity& entity) {
+    std::string details;
+    for (const svg_editor::ir::Property& property : entity.properties) {
+        if (!details.empty()) details += " ";
+        details += ir_property_text(property);
+    }
+    if (!entity.text.empty()) {
+        if (!details.empty()) details += " ";
+        details += "text=" + quoted(entity.text);
+    }
+    const std::string transform = transform_text(entity.transform);
+    if (!transform.empty()) {
+        if (!details.empty()) details += " ";
+        details += "transform=" + transform;
+    }
+    return details;
+}
+
+}  // namespace
+
+std::string render(const svg_editor::ir::TreeView& view) {
+    std::vector<Line> lines;
+    std::vector<bool> followed(1, false);
+    for (std::size_t index = 0; index < view.rows.size(); ++index) {
+        const svg_editor::ir::TreeRow& row = view.rows[index];
+        std::string prefix;
+        if (index > 0) {
+            followed.resize(row.depth + 1, false);
+            followed[row.depth] = !row.last;
+            for (std::size_t level = 1; level < row.depth; ++level) {
+                prefix += followed[level] ? "\xE2\x94\x82   " : "    ";
+            }
+            prefix += row.last ? "\xE2\x94\x94\xE2\x94\x80\xE2\x94\x80 "
+                               : "\xE2\x94\x9C\xE2\x94\x80\xE2\x94\x80 ";
+        }
+        lines.push_back(Line{std::move(prefix), ir_entity_name(row.entity),
+                             ir_entity_details(row.entity)});
+    }
+
+    std::size_t column = 0;
+    for (std::size_t index = 1; index < lines.size(); ++index) {
+        column = std::max(column, width_of(lines[index].prefix) + lines[index].name.size() + 2);
+    }
+    std::string out;
+    for (std::size_t index = 0; index < lines.size(); ++index) {
+        const Line& line = lines[index];
+        if (index > 0) out += '\n';
+        out += line.prefix + line.name;
+        if (!line.attrs.empty()) {
+            out.append(index > 0 ? column - (width_of(line.prefix) + line.name.size()) : 1, ' ');
+            out += line.attrs;
+        }
+    }
+    return out;
+}
+
+std::string render(const svg_editor::ir::NodeView& view) {
+    std::string out = ir_entity_name(view.entity);
+    if (view.parent) out += "  parent=" + ir_entity_name(*view.parent);
+    if (!view.parent) {
+        const std::string details = ir_entity_details(view.entity);
+        return details.empty() ? out : out + " " + details;
+    }
+
+    std::vector<std::string> lines;
+    std::string geometry;
+    std::string class_line;
+    std::string text_style;
+    for (const svg_editor::ir::Property& property : view.entity.properties) {
+        const bool geometric = property.name.empty() || property.name == "x" || property.name == "y" ||
+                               property.name == "w" || property.name == "h" ||
+                               property.name == "cx" || property.name == "cy" ||
+                               property.name == "r" || property.name == "rx" ||
+                               property.name == "ry" || property.name == "x1" ||
+                               property.name == "y1" || property.name == "x2" ||
+                               property.name == "y2" || property.name == "dx" ||
+                               property.name == "dy";
+        const std::string value = ir_property_text(property);
+        if (property.name == "class") {
+            class_line = value;
+        } else if (property.name == "text-anchor" || property.name == "font-size") {
+            if (!text_style.empty()) text_style += " ";
+            text_style += value;
+        } else if (geometric) {
+            if (!geometry.empty()) geometry += " ";
+            geometry += value;
+        } else {
+            lines.push_back(value);
+        }
+    }
+    if (!geometry.empty()) lines.insert(lines.begin(), geometry);
+    if (!class_line.empty()) lines.insert(lines.begin(), class_line);
+    if (!text_style.empty()) {
+        auto anchor = std::find(lines.begin(), lines.end(), geometry);
+        if (anchor != lines.end()) lines.insert(anchor + 1, text_style);
+        else lines.insert(lines.begin(), text_style);
+    }
+    const std::string transform = transform_text(view.entity.transform);
+    if (!transform.empty()) lines.push_back("transform=" + transform);
+    if (!view.entity.text.empty()) lines.push_back("text=" + quoted(view.entity.text));
+    for (const std::string& line : lines) {
+        out += "\n  " + line;
+    }
+    return out;
+}
+
+std::string render(const svg_editor::ir::Report& report) {
+    if (!report.summary.empty()) return report.summary;
+    std::string out = report.target ? ir_entity_name(*report.target) : report.operation;
+    if (report.parent) out += " in " + ir_entity_name(*report.parent);
+    if (!report.properties.empty()) {
+        out += ":";
+        for (const svg_editor::ir::Property& property : report.properties) {
+            out += " " + property.name + "=" + ir_value_text(property.value);
+        }
+    }
+    return out;
+}
+
+std::string render(const svg_editor::ir::Failure& failure) {
+    const std::string owner =
+        failure.plugin.empty() ? std::string{} : "plugin " + quoted(failure.plugin) + ": ";
+    return "error: " + owner + failure.message;
+}
+
+std::string render(const svg_editor::interpreter::Result& result) {
+    return std::visit(
+        [](const auto& value) -> std::string {
+            using T = std::remove_cvref_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, svg_editor::interpreter::FrontendView>) {
+                return std::visit([](const auto& view) -> std::string { return render(view); }, value);
+            } else {
+                return render(value);
+            }
+        },
+        result.result);
+}
 

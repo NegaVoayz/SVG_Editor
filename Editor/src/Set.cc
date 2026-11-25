@@ -492,55 +492,11 @@ Outcome apply(Transaction& document, Id node, const SetClass& intent) {
     });
 }
 
-// A composite box keeps its kind in the group and its derived parts below it. Routing
-// through the box id asks the same node for the outline or the label, rather than making
-// the user remember which derived id an attribute happens to live on.
-std::optional<Id> box_child(Transaction& document, Id node, std::string_view suffix) {
-    const std::optional<Node> payload = document.node(node);
-    if (!payload || !std::holds_alternative<SVGNode>(*payload)) return std::nullopt;
-    const SVGNode& element = std::get<SVGNode>(*payload);
-    if (!std::holds_alternative<Container>(element.data)) return std::nullopt;
-    const Container& container = std::get<Container>(element.data);
-    if (!std::holds_alternative<Container::Group>(container.specific)) return std::nullopt;
-    const std::string& kind = std::get<Container::Group>(container.specific).data_kind;
-    if (kind != "box") return std::nullopt;
-    return document.find(element.identity_attr.id + std::string{suffix});
-}
-
-std::optional<Id> box_outline(Transaction& document, Id node) { return box_child(document, node, "-rect"); }
-
-std::optional<Id> box_label(Transaction& document, Id node) { return box_child(document, node, "-label"); }
-
-bool is_marked_box(Transaction& document, Id node) {
-    const std::optional<Node> payload = document.node(node);
-    if (!payload || !std::holds_alternative<SVGNode>(*payload)) return false;
-    const SVGNode& element = std::get<SVGNode>(*payload);
-    if (!std::holds_alternative<Container>(element.data)) return false;
-    const Container& container = std::get<Container>(element.data);
-    if (!std::holds_alternative<Container::Group>(container.specific)) return false;
-    return std::get<Container::Group>(container.specific).data_kind == "box";
-}
-
 Outcome apply(Transaction& document, Id node, const SetFill& intent) {
-    const std::optional<Id> outline = box_outline(document, node);
-    if (!outline) {
-        return set_element(document, node, intent, [value = intent.value](SVGNode& element) {
-            element.paint_attr.fill = value;
-            return true;
-        });
-    }
-
-    std::optional<Node> group = document.node(node);
-    std::optional<Node> rect = document.node(*outline);
-    if (!group || !rect) return refused(Kind::Change, fault::InternalError{});
-    std::get<SVGNode>(*group).paint_attr.fill = intent.value;
-    std::get<SVGNode>(*rect).paint_attr.fill = intent.value;
-
-    document.update(node, std::move(*group));
-    document.update(*outline, std::move(*rect));
-    return happened(Kind::Change, event::AttributeSet{
-                                      name_of(document, node), std::string{SetFill::name},
-                                      attribute_value_text(intent.value)});
+    return set_element(document, node, intent, [value = intent.value](SVGNode& element) {
+        element.paint_attr.fill = value;
+        return true;
+    });
 }
 
 Outcome apply(Transaction& document, Id node, const SetStroke& intent) {
@@ -583,22 +539,6 @@ Outcome apply(Transaction& document, Id node, const SetHref& intent) {
 // document may have, keeps its first and drops the rest so the words are said once. A
 // PlainText handle names the character data directly and needs no walk.
 Outcome set_text(Transaction& document, Id node, const std::string& value, std::string_view attribute) {
-    if (is_marked_box(document, node)) {
-        if (const std::optional<Id> label = box_label(document, node)) {
-            Outcome result = set_text(document, *label, value, attribute);
-            if (result.ok() && std::holds_alternative<Event>(result.result)) {
-                Event& event = std::get<Event>(result.result);
-                if (std::holds_alternative<event::ContentSet>(event)) {
-                    event::ContentSet& changed = std::get<event::ContentSet>(event);
-                    changed.node = name_of(document, node);
-                }
-            }
-            return result;
-        }
-        return refused(Kind::Change,
-                       fault::CompositeMissingChild{name_of(document, node), "label"});
-    }
-
     std::optional<Node> payload = document.node(node);
     if (!payload) return refused(Kind::Change, fault::InternalError{});
 
@@ -672,4 +612,28 @@ template<> Outcome Editor::handle<Set>(const Set& intent) {
     if (!node) return refused(Kind::Change, node.error());
     return std::visit(
         [this, node = *node](const auto& attribute) { return apply(transaction(), node, attribute); }, intent);
+}
+
+template<> Outcome Editor::handle<SetModelKind>(const SetModelKind& intent) {
+    const std::expected<Id, Refusal> node = resolve(intent.node);
+    if (!node) return refused(Kind::Change, node.error());
+
+    Transaction& document = transaction();
+    std::optional<Node> payload = document.node(*node);
+    if (!payload || !std::holds_alternative<SVGNode>(*payload)) {
+        return refused(Kind::Change, fault::UnknownAttribute{std::string{SetModelKind::name}});
+    }
+    SVGNode& element = std::get<SVGNode>(*payload);
+    if (!std::holds_alternative<Container>(element.data)) {
+        return refused(Kind::Change, fault::UnknownAttribute{std::string{SetModelKind::name}});
+    }
+    Container& container = std::get<Container>(element.data);
+    if (!std::holds_alternative<Container::Group>(container.specific)) {
+        return refused(Kind::Change, fault::UnknownAttribute{std::string{SetModelKind::name}});
+    }
+    std::get<Container::Group>(container.specific).data_kind = intent.value;
+    const event::NodeName node_name = name_of(document, *node);
+    document.update(*node, std::move(*payload));
+    return happened(Kind::Change,
+                    event::AttributeSet{node_name, std::string{SetModelKind::name}, intent.value});
 }

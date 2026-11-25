@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Plugin.hh"
+#include "Interpreter.hh"
 
 class Document;
 class Planner;
@@ -17,7 +18,8 @@ namespace svg_editor::plugin {
 // loaded until the runtime is destroyed; there is no hot reload.
 class PluginRuntime {
 public:
-    PluginRuntime(Document& document, Planner& planner, std::span<const std::string_view> reserved_names);
+    PluginRuntime(Document& document, Planner& planner, interpreter::Interpreter& interpreter,
+                  std::span<const std::string_view> reserved_names);
     ~PluginRuntime();
 
     PluginRuntime(const PluginRuntime&) = delete;
@@ -30,11 +32,13 @@ public:
     void load(const std::filesystem::path& directory);
 
     [[nodiscard]] bool has_command(std::string_view name) const;
+    [[nodiscard]] bool has_create_box() const;
     [[nodiscard]] const CommandSet& commands() const { return commands_; }
     [[nodiscard]] const std::vector<std::string>& warnings() const { return warnings_; }
     [[nodiscard]] std::string help() const;
 
     Outcome invoke(ParsedCommandView command);
+    interpreter::Result invoke(const operation::CreateBox& operation);
 
     [[nodiscard]] static std::filesystem::path executable_plugins_directory();
 
@@ -48,6 +52,7 @@ private:
 
     Document& document_;
     Planner& planner_;
+    interpreter::Interpreter& interpreter_;
     std::vector<std::string> reserved_names_;
     CommandSet commands_;
     std::vector<std::string> warnings_;

@@ -44,6 +44,9 @@ target_include_directories(Ui PRIVATE
 
 target_link_libraries(Ui
     PUBLIC
+        SvgEditor::Ir
+        SvgEditor::Operation
+        SvgEditor::Interpreter
         SvgEditor::Protocol   # the vocabulary it produces
         SvgEditor::Model      # the values that vocabulary is made of
     PRIVATE

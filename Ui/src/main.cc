@@ -17,6 +17,7 @@
 #include "Exhaustive.hh"
 #include "FileSystem.hh"
 #include "IntentParser.hh"
+#include "Interpreter.hh"
 #include "Planner.hh"
 #include "PluginRuntime.hh"
 #include "Protocol.hh"
@@ -41,7 +42,7 @@ struct SessionResult {
 // One visitor instead of a chain of tests: the parse either produced an
 // instruction or the reason it could not.
 struct RunInstruction {
-    Planner& planner;
+    svg_editor::interpreter::Interpreter& interpreter;
     svg_editor::plugin::PluginRuntime& plugins;
     const CoreCommandRegistry& commands;
 
@@ -65,7 +66,8 @@ struct RunInstruction {
 
     InstructionResult operator()(const Intent& intent) const {
         try {
-            const Outcome outcome = planner.dispatch(intent);
+            const svg_editor::interpreter::Result outcome =
+                interpreter.dispatch(svg_editor::operation::Operation{intent});
             // The renderer owns both directions of the boundary's wording: a view is the
             // drawing itself, an event is a sentence about what changed, and a refusal is
             // the sentence that explains why nothing did.
@@ -79,6 +81,13 @@ struct RunInstruction {
         }
     }
 
+    InstructionResult operator()(const svg_editor::operation::CreateBox& intent) const {
+        const svg_editor::interpreter::Result outcome =
+            interpreter.dispatch(svg_editor::operation::Operation{intent});
+        std::cout << render(outcome) << "\n";
+        return {outcome.ok(), false};
+    }
+
     template <class T>
     InstructionResult operator()(const T&) const {
         static_assert(always_false<T>, "no front-end handler for this request alternative");
@@ -86,7 +95,8 @@ struct RunInstruction {
     }
 };
 
-InstructionResult run_instruction(Planner& planner, svg_editor::plugin::PluginRuntime& plugins,
+InstructionResult run_instruction(svg_editor::interpreter::Interpreter& interpreter,
+                                  svg_editor::plugin::PluginRuntime& plugins,
                                   const CoreCommandRegistry& commands, std::string_view instruction) {
     if (instruction.find_first_not_of(" \t\r\n") == std::string_view::npos) return {true, false};
     if (starts_comment(instruction)) return {true, false};
@@ -101,11 +111,12 @@ InstructionResult run_instruction(Planner& planner, svg_editor::plugin::PluginRu
         std::cout << render(outcome) << "\n";
         return {outcome.ok(), false};
     }
-    return std::visit(RunInstruction{planner, plugins, commands}, parse_tokens(words, commands));
+    return std::visit(RunInstruction{interpreter, plugins, commands}, parse_tokens(words, commands));
 }
 
 // Instructions are separated by ';', so one argument can drive a whole session.
-SessionResult run_instructions(Planner& planner, svg_editor::plugin::PluginRuntime& plugins,
+SessionResult run_instructions(svg_editor::interpreter::Interpreter& interpreter,
+                               svg_editor::plugin::PluginRuntime& plugins,
                                const CoreCommandRegistry& commands, std::string_view instructions) {
     bool ok = true;
     std::size_t start = 0;
@@ -116,7 +127,7 @@ SessionResult run_instructions(Planner& planner, svg_editor::plugin::PluginRunti
         // A comment runs to the end of the line, so a semicolon inside it is text,
         // not another instruction.
         if (starts_comment(instruction)) break;
-        const InstructionResult result = run_instruction(planner, plugins, commands, instruction);
+        const InstructionResult result = run_instruction(interpreter, plugins, commands, instruction);
         ok = result.ok && ok;
         if (result.stop) return {ok, true};
         if (end == std::string_view::npos) break;
@@ -132,12 +143,13 @@ int main(int argc, char** argv) {
     Editor editor{document};
     FileSystem file_system{document};
     Planner planner{document, editor, file_system};
+    svg_editor::interpreter::Interpreter interpreter{document, planner};
     const CoreCommandRegistry commands = make_core_command_registry();
 
     std::vector<std::string_view> built_in_names;
     built_in_names.reserve(commands.commands().size());
     for (const CoreCommand& command : commands.commands()) built_in_names.push_back(command.name);
-    svg_editor::plugin::PluginRuntime plugins{document, planner, built_in_names};
+    svg_editor::plugin::PluginRuntime plugins{document, planner, interpreter, built_in_names};
     plugins.load(svg_editor::plugin::PluginRuntime::executable_plugins_directory());
     for (const std::string& warning : plugins.warnings()) {
         std::cerr << "warning: " << warning << "\n";
@@ -149,7 +161,7 @@ int main(int argc, char** argv) {
             if (index > 1) instructions += ' ';
             instructions += argv[index];
         }
-        return run_instructions(planner, plugins, commands, instructions).ok ? 0 : 1;
+        return run_instructions(interpreter, plugins, commands, instructions).ok ? 0 : 1;
     }
 
     std::cout << "svg-editor " SVG_EDITOR_VERSION " \xE2\x80\x94 type 'help' for commands\n";
@@ -160,7 +172,7 @@ int main(int argc, char** argv) {
         std::cout << "svg> " << std::flush;
         std::string line;
         if (!std::getline(std::cin, line)) break;
-        if (run_instructions(planner, plugins, commands, line).exited) break;
+        if (run_instructions(interpreter, plugins, commands, line).exited) break;
     }
     return 0;
 }

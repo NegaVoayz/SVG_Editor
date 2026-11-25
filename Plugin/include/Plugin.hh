@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "Intent.hh"
+#include "InterpreterApi.hh"
+#include "Operation.hh"
 #include "Outcome.hh"
 #include "SVGNode.hh"
 
@@ -18,9 +20,12 @@
 // host calls into a layout it does not understand.
 namespace svg_editor::plugin {
 
-inline constexpr std::uint32_t abi_version = 1;
+inline constexpr std::uint32_t abi_version = 2;
 inline constexpr std::string_view abi_version_symbol = "svg_editor_plugin_abi_version";
 inline constexpr std::string_view register_symbol = "svg_editor_register_commands";
+inline constexpr std::string_view register_data_symbol = "svg_editor_register_data";
+inline constexpr std::string_view register_operations_symbol =
+    "svg_editor_register_operations";
 
 enum class EffectHint {
     Reads,
@@ -111,6 +116,8 @@ private:
 
 using AbiVersionFunction = std::uint32_t (*)();
 using RegisterFunction = void (*)(CommandSet&);
+using RegisterDataFunction = void (*)(interpreter::DataPluginSet&);
+using RegisterOperationsFunction = void (*)(interpreter::OperationPluginSet&);
 
 }  // namespace svg_editor::plugin
 

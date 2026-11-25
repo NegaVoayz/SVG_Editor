@@ -36,23 +36,33 @@ void check(bool condition, const char* expression, int line) {
 // a variant of its own. These few keep the checks readable either way.
 template<typename T>
 bool holds(const Request& line) {
-    if (!std::holds_alternative<Intent>(line)) return false;
-    const Intent& intent = std::get<Intent>(line);
-    if constexpr (std::is_constructible_v<Create, T>) {
-        return std::holds_alternative<Create>(intent) && std::holds_alternative<T>(std::get<Create>(intent));
-    } else if constexpr (std::is_constructible_v<Set, T>) {
-        return std::holds_alternative<Set>(intent) && std::holds_alternative<T>(std::get<Set>(intent));
+    if constexpr (std::is_same_v<T, svg_editor::operation::CreateBox>) {
+        return std::holds_alternative<T>(line);
     } else {
-        return std::holds_alternative<T>(intent);
+        if (!std::holds_alternative<Intent>(line)) return false;
+        const Intent& intent = std::get<Intent>(line);
+        if constexpr (std::is_constructible_v<Create, T>) {
+            return std::holds_alternative<Create>(intent) &&
+                   std::holds_alternative<T>(std::get<Create>(intent));
+        } else if constexpr (std::is_constructible_v<Set, T>) {
+            return std::holds_alternative<Set>(intent) &&
+                   std::holds_alternative<T>(std::get<Set>(intent));
+        } else {
+            return std::holds_alternative<T>(intent);
+        }
     }
 }
 
 template<typename T>
 const T& as(const Request& line) {
-    const Intent& intent = std::get<Intent>(line);
-    if constexpr (std::is_constructible_v<Create, T>) return std::get<T>(std::get<Create>(intent));
-    else if constexpr (std::is_constructible_v<Set, T>) return std::get<T>(std::get<Set>(intent));
-    else return std::get<T>(intent);
+    if constexpr (std::is_same_v<T, svg_editor::operation::CreateBox>) {
+        return std::get<T>(line);
+    } else {
+        const Intent& intent = std::get<Intent>(line);
+        if constexpr (std::is_constructible_v<Create, T>) return std::get<T>(std::get<Create>(intent));
+        else if constexpr (std::is_constructible_v<Set, T>) return std::get<T>(std::get<Set>(intent));
+        else return std::get<T>(intent);
+    }
 }
 
 bool refuses(const Request& line) { return std::holds_alternative<ParseError>(line); }
@@ -207,9 +217,10 @@ int main() {
     if (holds<CreateGroup>(group)) CHECK(as<CreateGroup>(group).id == "layer");
 
     const Request box = parse("create box status 10 20 120 40 \"Ready\" #00ff00 in layer");
-    CHECK(holds<CreateBox>(box));
-    if (holds<CreateBox>(box)) {
-        const CreateBox& intent = as<CreateBox>(box);
+    CHECK(holds<svg_editor::operation::CreateBox>(box));
+    if (holds<svg_editor::operation::CreateBox>(box)) {
+        const svg_editor::operation::CreateBox& intent =
+            as<svg_editor::operation::CreateBox>(box);
         CHECK(intent.id == "status");
         CHECK(intent.label == "Ready");
         CHECK(std::get<Length>(intent.width).value == 120.0F);

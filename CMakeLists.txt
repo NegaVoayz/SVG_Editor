@@ -32,13 +32,17 @@ endif()
 # the only one that uses it. FileSystem owns file syntax and I/O, while Editor owns
 # tree edits; both reach the document only through Model's API.
 add_subdirectory(Model)
+add_subdirectory(Ir)
 add_subdirectory(Protocol)
+add_subdirectory(Operation)
 add_subdirectory(Editor)
 add_subdirectory(FileSystem)
 add_subdirectory(Planner)
+add_subdirectory(Interpreter)
 add_subdirectory(Plugin)
 add_subdirectory(Ui)
 add_subdirectory(Plugins/Stats)
+add_subdirectory(Plugins/Box)
 
 # the integration test, from the same side the cli drives the pipeline
 if(BUILD_TESTING)

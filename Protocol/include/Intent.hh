@@ -71,16 +71,6 @@ struct CreateGroup {
     NodeRef parent = RootRef{};
     bool parent_named = false;
 };
-// A composite create: the group is the node the user names, while the outline and
-// label are derived children written with it in the same transaction.
-struct CreateBox {
-    std::string id;
-    LengthPercentage x, y, width, height;
-    std::string label;
-    std::optional<Color> fill;
-    NodeRef parent = RootRef{};
-    bool parent_named = false;
-};
 struct Delete { NodeRef node; };
 // The selectors are optional. With neither, a leaf changes its own params and a
 // container changes its descendants' params; the Editor refuses the combinations that
@@ -287,6 +277,15 @@ struct SetPoints {
     std::vector<Shape::Point> value;
 };
 
+// Backend-only metadata used by interpreter plugins. It deliberately has no frontend set
+// spelling: plugins may mark their durable anchor, while users continue to edit the
+// interpreted type through ordinary operations.
+struct SetModelKind {
+    static constexpr std::string_view name = "data-kind";
+    NodeRef node;
+    std::string value;
+};
+
 // The attributes, one variant. `set` is one instruction, as `create` is, and which
 // attribute it names is the second question - asked where the node that has to carry it is
 // known.
@@ -323,7 +322,7 @@ struct Save { std::optional<std::string> path; };
 // question for the layer that builds one, so the Planner only has to know that a line is a
 // create, and the Editor asks the second question when it is the one holding the line.
 using Create =
-    std::variant<CreateRect, CreateCircle, CreateEllipse, CreateLine, CreatePolygon, CreateText, CreateGroup, CreateBox>;
+    std::variant<CreateRect, CreateCircle, CreateEllipse, CreateLine, CreatePolygon, CreateText, CreateGroup>;
 
 // One instruction, of exactly one of those types: the front end produces it and both the
 // Planner and the Editor dispatch on it with std::visit, so every case is answered by a
@@ -347,4 +346,4 @@ using ChangeIntent =
 // the canvas baseline are complete instructions of their own: they do not share the
 // transaction that moves or changes tree nodes.
 using TreeChangeIntent =
-    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, Set>;
+    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, Set, SetModelKind>;
