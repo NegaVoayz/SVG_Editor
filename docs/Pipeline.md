@@ -34,8 +34,9 @@ properties, and values of the wrong kind.
 `Operation/` is the action protocol. It contains frontend `EntityRef`, core operations
 such as create, delete, move, scale, group, add-to, front, back, set, undo, redo,
 checkout, canvas, tree, show, history, zoom, read, and save, plus a generic
-`ExtensionOperation`. A `set` whose attribute is outside the core table becomes
-`SetPluginProperty`; the target plugin owns the value syntax.
+`ExtensionOperation`. Every `set` is the same `SetProperty` carrying an entity id, a
+property tag, and its unclassified value spelling. Ui never decides whether a tag is core
+or plugin-owned and never parses its value.
 
 The two protocols are separate CMake targets. `Operation` depends on `Ir`, not the
 reverse, because operations carry frontend entity identities and views/results use the
@@ -52,10 +53,12 @@ For a core frontend operation the interpreter:
 2. Rebuilds the current projection index.
 3. Rejects targets hidden by a data plugin.
 4. Finds the target's frontend type and matching operation plugins in load order.
-5. Accepts the first plugin answer that is not `Pass`.
-6. Falls back to the built-in operation-to-backend translation.
-7. Executes the result through Planner.
-8. Converts backend views, events, history, zoom, text, and refusals into frontend IR.
+5. For `SetProperty`, gives every matching type plugin the same tag/value assignment
+   before parsing it as a core SVG attribute.
+6. Accepts the first plugin answer that is not `Pass`.
+7. Falls back to the built-in operation-to-backend translation.
+8. Executes the result through Planner.
+9. Converts backend views, events, history, zoom, text, and refusals into frontend IR.
 
 A plugin answer is one of:
 
@@ -127,8 +130,7 @@ the only layer that turns IR into English.
 | `delete <id>` | `Delete` | Editor transaction |
 | `move <id> ...` | `Move` | Editor transaction |
 | `scale <id> ...` | `ScaleBy` | Editor transaction |
-| `set <id> <attribute> <value>` | typed `SetProperty` | Editor transaction |
-| plugin-owned `<attribute>` | `SetPluginProperty` | target operation plugin |
+| `set <id> <attribute> <value>` | generic `SetProperty` | target operation plugin, then core attribute translation |
 | `group ...` | `Group` | Editor transaction |
 | `ungroup ...` | `Ungroup` | Editor transaction |
 | `addto ...` | `AddTo` | Editor transaction |
@@ -172,7 +174,8 @@ are hidden. `create box` writes the four backend edits
 `CreateGroup`, `SetModelKind`, `CreateRect`, and `CreateText` in one atomic commit.
 `SetModelKind` is backend-only and is not in the frontend operation protocol.
 
-Box core operations map to the group anchor:
+Box property assignments reach one plugin hook, which maps each tag and value to concrete
+backend fields:
 
 - outline: `x`, `y`, `w`/`width`, `h`/`height`;
 - label: `text`/`content`/`label`;
@@ -206,8 +209,10 @@ visible entity has two plugin-owned size properties:
 
 `set m head-radius R` changes only the circle. `set m body-length L` changes both the
 rectangle height and its negative top edge so the bottom remains at the group anchor.
-Both must be greater than zero. Unknown properties, ungroup, and malformed sizes return
-typed plugin failures. Move, scale, delete, grouping, ordering, add-to, history, file,
+The same hook handles the match's ordinary `class` and `opacity` properties, so exported
+data properties do not have a separate operation path. Both sizes must be greater than
+zero. Unknown properties, ungroup, and malformed values return typed plugin failures.
+Move, scale, delete, grouping, ordering, add-to, history, file,
 canvas, and zoom use the same generic operations as other virtual entities.
 
 ## Runtime commands
@@ -227,7 +232,7 @@ This is the supported plugin-facing API. Command plugins do not dispatch backend
 intents or construct backend transactions. Their requests re-enter the interpreter as
 frontend operations.
 
-The ABI is `4`. Plugins link `SvgEditor::PluginApi`, use the same toolchain as the host,
+The ABI is `5`. Plugins link `SvgEditor::PluginApi`, use the same toolchain as the host,
 and are loaded from the executable-adjacent `plugins` directory. Registration
 exceptions, bad ABI versions, malformed schemas, invalid ids, and reserved operation
 phrases reject the current module without unloading or corrupting earlier plugins.

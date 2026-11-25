@@ -20,7 +20,7 @@ type; it keeps the original SVG nodes.
 
 ## ABI
 
-The current ABI version is `4`. Plugins must use the host's C++23 compiler, standard
+The current ABI version is `5`. Plugins must use the host's C++23 compiler, standard
 library, and process runtime. The ABI is versioned but is not stable across unrelated
 compilers.
 
@@ -128,12 +128,14 @@ interpreter reprojects the resulting document before the frontend sees the repor
 Frontend entity ids, not backend handles, are the protocol identity. Hidden projected
 children cannot be targeted directly, including descendants of hidden children.
 
-The core set parser owns the standard SVG attribute names. A name outside that table is
-carried as a frontend `SetPluginProperty`; after resolving the target entity, the
-interpreter calls that type's `set_property` hook. The plugin parses the value according
-to its schema and returns the same `PluginResult` dispositions as other operation
-callbacks. If no matching hook claims the property, the frontend gets a normal typed
-`unknown-attribute` failure.
+Ui carries every `set` as the same frontend `SetProperty` containing an entity id, a
+property tag, and the value's original text. Neither the tag nor the value is classified
+by the command parser. After resolving the target entity, the interpreter calls that
+type's `set_property` hook with that assignment. The plugin decides whether the tag
+belongs to it, parses the value according to its data schema, and returns the same
+`PluginResult` dispositions as other operation callbacks. A `Pass` result sends the same
+tag and value to the interpreter's core SVG translator. If no hook or core translation
+claims it, the frontend gets a normal typed `unknown-attribute` failure.
 
 ## Command plugins
 
@@ -201,7 +203,8 @@ entity; raw backend assertions can still find all three stored elements.
 commit. `SetModelKind` is a backend-only tree operation; it is not part of the frontend
 operation protocol.
 
-Core box operations use the group as the durable anchor:
+The box's property hook uses the group as the durable anchor and maps every assignment to
+concrete backend fields:
 
 - `x`, `y`, `w`/`width`, and `h`/`height` update the outline rectangle.
 - `text`, `content`, and `label` update the label text.
@@ -220,7 +223,8 @@ and visible children.
 ## The match plugin
 
 `Plugins/Match` registers the frontend type `svg-editor.match`, the operation phrase
-`create match`, and a plugin-owned property hook. Its backend representation is:
+`create match`, and the same generic property hook used by every plugin type. Its backend
+representation is:
 
 ```text
 g#m data-kind="match"
@@ -242,8 +246,10 @@ the two owned children. Its exported size properties are:
 `set <id> head-radius <length>` updates the circle. `set <id> body-length <length>`
 updates the rectangle's height and its negative top offset together. Both values must be
 greater than zero; malformed or non-positive values return typed plugin failures without
-committing. Move, scale, add-to, order, delete, grouping, and ordinary views use the group
-anchor. `ungroup` is refused. SVG save/read reconstructs the same virtual match.
+committing. `class` and `opacity`, which the data descriptor also exports, go through the
+same hook and update the group anchor. Move, scale, add-to, order, delete, grouping, and
+ordinary views use the group anchor. `ungroup` is refused. SVG save/read reconstructs the
+same virtual match.
 
 ## Stats
 

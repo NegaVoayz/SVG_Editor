@@ -60,11 +60,13 @@ commit and one history entry. Plugins never receive the raw hive.
   plugins that used backend intents, handles, payloads, or outcomes are intentionally
   rejected until migrated.
 
-  The match plugin then added the first plugin-owned size properties. `set` retains typed
-  alternatives for core SVG attributes, while an unknown property becomes
-  `SetPluginProperty` and is parsed by the target type's operation plugin. Adding that
-  registration callback changed the layout of `OperationRegistration`, so the current
-  ABI moved to version `4`.
+  The match plugin then added the first plugin-owned size properties. Property assignment
+  was subsequently reduced to one generic frontend `SetProperty` carrying a tag and its
+  original value text. The interpreter offers that same operation to the target type's
+  plugin before it parses core SVG attributes. Box `fill` and `label`, match
+  `head-radius` and `body-length`, and ordinary SVG properties therefore have one
+  property path. The changed frontend operation and property callback moved the ABI to
+  version `5`.
 
   The refactor followed the same review sequence as the earlier work: characterize the
   existing box path, split the frontend protocol, move box behavior to a plugin, add
@@ -219,8 +221,11 @@ composite marker rendering. Their exact behavior continues to be covered by
 
 ## Design decisions
 
-**Parsing belongs to the boundary.** User-command text becomes typed values in `Ui`; file
-syntax becomes a staged tree in `FileSystem`. Lower layers never parse command strings.
+**Parsing belongs to the boundary that owns the vocabulary.** Ui parses command structure
+and the values of compiled operations such as `create`. A `set` property tag and value
+cross unchanged; the target type plugin interprets them first, then the interpreter's core
+SVG property translator handles an unclaimed tag. File syntax becomes a staged tree in
+`FileSystem`. Backend layers never parse command strings.
 
 **Invalid input fails before mutation.** Polygon count checks, opacity range checks,
 invalid SVG reads, and missing composite children all complete before a transaction or

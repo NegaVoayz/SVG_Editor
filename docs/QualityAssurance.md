@@ -67,6 +67,8 @@ the project.
 - Do not accept a new frontend type without IR projection and schema validation.
 - Do not accept a new operation plugin without pass/refuse/translate/report coverage and
   an atomic batch failure case.
+- Do not add a plugin type whose exported properties bypass its `SetProperty` hook; test
+  plugin-owned and ordinary properties through the same interpreter path.
 - Do not accept a tree edit without an undo/redo atomicity check for the affected verb.
 - Do not accept an SVG subset change without reader and writer round-trip coverage.
 - Do not weaken exhaustive dispatch or compile-time assertions to make a new case build.

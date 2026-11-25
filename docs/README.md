@@ -143,6 +143,11 @@ editor or other plugins from running. `SVG_EDITOR_PLUGINS_DIR` overrides the dir
 which is useful for checking behavior with no plugins. See [Plugins.md](Plugins.md) for
 the ABI, IR session, registration rules, and projections.
 
+Every `set` line becomes the same frontend assignment carrying an entity id, property tag,
+and original value text. The interpreter first asks the target type's plugin and only then
+applies its core SVG property parser, so standard and plugin-owned properties share one
+path.
+
 Every `create` also takes `in <gid>`, which is where the element goes: without it, the
 element is the last child of the root. A node is named by its SVG id; `/` or `svg` names
 the root. `svg` is reserved for the root: `create` and `group` refuse it as an id, and

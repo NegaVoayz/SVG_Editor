@@ -90,7 +90,8 @@ using Operation = std::variant<
 
 Neither target exposes a storage `Id` or a backend node payload to Ui. `EntityRef`
 contains a frontend entity id or the root marker. The interpreter owns translation to
-`NodeRef`.
+`NodeRef`. A property assignment is one generic `SetProperty` with an entity id, tag, and
+unclassified value text; the target plugin receives it before any core attribute parser.
 
 Separate targets let the data protocol evolve without adding operation alternatives and
 let the operation parser evolve without changing entity/view structures. It also makes
@@ -263,7 +264,7 @@ it is the layer that owns projection and translation between two typed protocols
 | new frontend property on an existing virtual type | plugin `TypeDescriptor` and projector; property schema validation |
 | new plugin-defined type | data registration with a namespaced `TypeId` |
 | new plugin-owned create form | operation extension exact phrase, parser, translator |
-| new plugin-owned attribute | `SetPluginProperty` parsed by the target type's property hook |
+| new plugin-owned attribute | `TypeDescriptor` schema plus the target type's generic `SetProperty` hook |
 | new backend attribute shared by ordinary SVG and plugins | backend Protocol/Editor change, then normal IR projection |
 | new backend-only tree primitive | backend Intent, Editor/Planner route, and `TreeChangeIntent` only if plugins need atomic batches |
 | box or match behavior | its corresponding `Plugins/<Kind>` directory only |
