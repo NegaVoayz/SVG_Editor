@@ -36,7 +36,7 @@ std::optional<Refusal> nonnegative(std::string_view attribute, LengthPercentage 
 // Validate a dimension only when the node actually carries that member. A group asked
 // for `w` should still be refused as an unknown attribute, not as a bad value.
 template<typename HasMember>
-std::optional<Refusal> dimension_if_present(const Document& document, Id node, std::string_view attribute,
+std::optional<Refusal> dimension_if_present(const Transaction& document, Id node, std::string_view attribute,
                                             LengthPercentage value, HasMember has_member) {
     const std::optional<Node> payload = document.node(node);
     if (!payload || !std::holds_alternative<SVGNode>(*payload)) return std::nullopt;
@@ -50,7 +50,7 @@ std::optional<Refusal> dimension_if_present(const Document& document, Id node, s
     return nonnegative(attribute, value);
 }
 
-std::optional<Refusal> stroke_width_problem(const Document& document, Id node, LengthPercentage value) {
+std::optional<Refusal> stroke_width_problem(const Transaction& document, Id node, LengthPercentage value) {
     const std::optional<Node> payload = document.node(node);
     if (!payload || !std::holds_alternative<SVGNode>(*payload)) return std::nullopt;
     return nonnegative(SetStrokeWidth::name, value);
@@ -67,7 +67,7 @@ std::optional<Refusal> view_box_problem(const Container::ViewBox& box) {
 
 // `width` and `height` mean either a canvas side or a rect side. The canvas is the
 // frame and must have a positive size; a rect may be zero and disappears, as SVG says.
-std::optional<Refusal> canvas_or_rect_dimension(const Document& document, Id node, std::string_view attribute,
+std::optional<Refusal> canvas_or_rect_dimension(const Transaction& document, Id node, std::string_view attribute,
                                                 LengthPercentage value) {
     if (!is_finite(value)) return fault::NonFiniteValue{std::string{attribute}};
     const std::optional<Node> payload = document.node(node);
@@ -112,7 +112,7 @@ std::string attribute_value_text(const Value&) {
 }
 
 template <class Attribute>
-Outcome apply(Document&, Id, const Attribute&) {
+Outcome apply(Transaction&, Id, const Attribute&) {
     static_assert(always_false<Attribute>, "no Set handler for this attribute");
     return refused(Kind::Change, fault::InternalError{});
 }
@@ -120,16 +120,14 @@ Outcome apply(Document&, Id, const Attribute&) {
 // One attribute of one SVG element: replace the payload, keep its place in the tree, and
 // let the Model copy the old links into the replacement.
 template<typename Attribute, typename Mutation>
-Outcome set_element(Document& document, Id node, const Attribute& intent, Mutation mutation) {
+Outcome set_element(Transaction& document, Id node, const Attribute& intent, Mutation mutation) {
     std::optional<Node> payload = document.node(node);
     if (!payload) return refused(Kind::Change, fault::InternalError{});
     if (!std::holds_alternative<SVGNode>(*payload) || !mutation(std::get<SVGNode>(*payload))) {
         return refused(Kind::Change, fault::UnknownAttribute{std::string{Attribute::name}});
     }
 
-    Transaction edit = document.transaction();
-    edit.update(node, std::move(*payload));
-    commit_edit(edit);
+    document.update(node, std::move(*payload));
     return happened(Kind::Change, event::AttributeSet{name_of(document, node), std::string{Attribute::name},
                                                       attribute_value_text(intent.value)});
 }
@@ -144,7 +142,7 @@ bool on_shape(SVGNode& element, Assign assign) {
 }
 
 template<typename Attribute, typename Assign>
-Outcome set_shape(Document& document, Id node, const Attribute& intent, Assign assign) {
+Outcome set_shape(Transaction& document, Id node, const Attribute& intent, Assign assign) {
     return set_element<Attribute>(document, node, intent, [&assign](SVGNode& element) {
         return on_shape(element, assign);
     });
@@ -165,7 +163,7 @@ bool set_canvas_member(SVGNode& element, Member member, MaybeLengthPercentage va
         std::get<Container>(element.data).specific);
 }
 
-Outcome apply(Document& document, Id node, const SetX& intent) {
+Outcome apply(Transaction& document, Id node, const SetX& intent) {
     if (std::optional<Refusal> problem = finite_value(SetX::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -185,7 +183,7 @@ Outcome apply(Document& document, Id node, const SetX& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetY& intent) {
+Outcome apply(Transaction& document, Id node, const SetY& intent) {
     if (std::optional<Refusal> problem = finite_value(SetY::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -205,7 +203,7 @@ Outcome apply(Document& document, Id node, const SetY& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetW& intent) {
+Outcome apply(Transaction& document, Id node, const SetW& intent) {
     if (std::optional<Refusal> problem = dimension_if_present(
             document, node, SetW::name, intent.value, [](const auto& specific) { return requires { specific.w; }; })) {
         return refused(Kind::Change, std::move(*problem));
@@ -220,7 +218,7 @@ Outcome apply(Document& document, Id node, const SetW& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetH& intent) {
+Outcome apply(Transaction& document, Id node, const SetH& intent) {
     if (std::optional<Refusal> problem = dimension_if_present(
             document, node, SetH::name, intent.value, [](const auto& specific) { return requires { specific.h; }; })) {
         return refused(Kind::Change, std::move(*problem));
@@ -235,7 +233,7 @@ Outcome apply(Document& document, Id node, const SetH& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetCx& intent) {
+Outcome apply(Transaction& document, Id node, const SetCx& intent) {
     if (std::optional<Refusal> problem = finite_value(SetCx::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -249,7 +247,7 @@ Outcome apply(Document& document, Id node, const SetCx& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetCy& intent) {
+Outcome apply(Transaction& document, Id node, const SetCy& intent) {
     if (std::optional<Refusal> problem = finite_value(SetCy::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -263,7 +261,7 @@ Outcome apply(Document& document, Id node, const SetCy& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetR& intent) {
+Outcome apply(Transaction& document, Id node, const SetR& intent) {
     if (std::optional<Refusal> problem = dimension_if_present(
             document, node, SetR::name, intent.value, [](const auto& specific) { return requires { specific.r; }; })) {
         return refused(Kind::Change, std::move(*problem));
@@ -278,7 +276,7 @@ Outcome apply(Document& document, Id node, const SetR& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetRx& intent) {
+Outcome apply(Transaction& document, Id node, const SetRx& intent) {
     if (std::optional<Refusal> problem = dimension_if_present(
             document, node, SetRx::name, intent.value, [](const auto& specific) { return requires { specific.rx; }; })) {
         return refused(Kind::Change, std::move(*problem));
@@ -293,7 +291,7 @@ Outcome apply(Document& document, Id node, const SetRx& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetRy& intent) {
+Outcome apply(Transaction& document, Id node, const SetRy& intent) {
     if (std::optional<Refusal> problem = dimension_if_present(
             document, node, SetRy::name, intent.value, [](const auto& specific) { return requires { specific.ry; }; })) {
         return refused(Kind::Change, std::move(*problem));
@@ -308,7 +306,7 @@ Outcome apply(Document& document, Id node, const SetRy& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetX1& intent) {
+Outcome apply(Transaction& document, Id node, const SetX1& intent) {
     if (std::optional<Refusal> problem = finite_value(SetX1::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -322,7 +320,7 @@ Outcome apply(Document& document, Id node, const SetX1& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetY1& intent) {
+Outcome apply(Transaction& document, Id node, const SetY1& intent) {
     if (std::optional<Refusal> problem = finite_value(SetY1::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -336,7 +334,7 @@ Outcome apply(Document& document, Id node, const SetY1& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetX2& intent) {
+Outcome apply(Transaction& document, Id node, const SetX2& intent) {
     if (std::optional<Refusal> problem = finite_value(SetX2::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -350,7 +348,7 @@ Outcome apply(Document& document, Id node, const SetX2& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetY2& intent) {
+Outcome apply(Transaction& document, Id node, const SetY2& intent) {
     if (std::optional<Refusal> problem = finite_value(SetY2::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -364,7 +362,7 @@ Outcome apply(Document& document, Id node, const SetY2& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetDx& intent) {
+Outcome apply(Transaction& document, Id node, const SetDx& intent) {
     if (std::optional<Refusal> problem = finite_value(SetDx::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -375,7 +373,7 @@ Outcome apply(Document& document, Id node, const SetDx& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetDy& intent) {
+Outcome apply(Transaction& document, Id node, const SetDy& intent) {
     if (std::optional<Refusal> problem = finite_value(SetDy::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -386,7 +384,7 @@ Outcome apply(Document& document, Id node, const SetDy& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetStrokeWidth& intent) {
+Outcome apply(Transaction& document, Id node, const SetStrokeWidth& intent) {
     if (std::optional<Refusal> problem = stroke_width_problem(document, node, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -396,7 +394,7 @@ Outcome apply(Document& document, Id node, const SetStrokeWidth& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetWidth& intent) {
+Outcome apply(Transaction& document, Id node, const SetWidth& intent) {
     if (std::optional<Refusal> problem = canvas_or_rect_dimension(document, node, SetWidth::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -415,7 +413,7 @@ Outcome apply(Document& document, Id node, const SetWidth& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetHeight& intent) {
+Outcome apply(Transaction& document, Id node, const SetHeight& intent) {
     if (std::optional<Refusal> problem = canvas_or_rect_dimension(document, node, SetHeight::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -432,7 +430,7 @@ Outcome apply(Document& document, Id node, const SetHeight& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetStartOffset& intent) {
+Outcome apply(Transaction& document, Id node, const SetStartOffset& intent) {
     if (std::optional<Refusal> problem = finite_value(SetStartOffset::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -445,7 +443,7 @@ Outcome apply(Document& document, Id node, const SetStartOffset& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetXmlns& intent) {
+Outcome apply(Transaction& document, Id node, const SetXmlns& intent) {
     return set_element(document, node, intent, [value = intent.value](SVGNode& element) {
         if (!std::holds_alternative<Container>(element.data)) return false;
         Container& container = std::get<Container>(element.data);
@@ -455,7 +453,7 @@ Outcome apply(Document& document, Id node, const SetXmlns& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetViewBox& intent) {
+Outcome apply(Transaction& document, Id node, const SetViewBox& intent) {
     if (std::optional<Refusal> problem = view_box_problem(intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -468,7 +466,7 @@ Outcome apply(Document& document, Id node, const SetViewBox& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetTextAnchor& intent) {
+Outcome apply(Transaction& document, Id node, const SetTextAnchor& intent) {
     return set_element(document, node, intent, [value = intent.value](SVGNode& element) {
         if (!std::holds_alternative<Text>(element.data)) return false;
         std::get<Text>(element.data).common.text_anchor = value;
@@ -476,7 +474,7 @@ Outcome apply(Document& document, Id node, const SetTextAnchor& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetFontSize& intent) {
+Outcome apply(Transaction& document, Id node, const SetFontSize& intent) {
     if (std::optional<Refusal> problem = nonnegative(SetFontSize::name, intent.value)) {
         return refused(Kind::Change, std::move(*problem));
     }
@@ -487,7 +485,7 @@ Outcome apply(Document& document, Id node, const SetFontSize& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetClass& intent) {
+Outcome apply(Transaction& document, Id node, const SetClass& intent) {
     return set_element(document, node, intent, [value = intent.value](SVGNode& element) {
         element.identity_attr.class_ = value;
         return true;
@@ -497,7 +495,7 @@ Outcome apply(Document& document, Id node, const SetClass& intent) {
 // A composite box keeps its kind in the group and its derived parts below it. Routing
 // through the box id asks the same node for the outline or the label, rather than making
 // the user remember which derived id an attribute happens to live on.
-std::optional<Id> box_child(Document& document, Id node, std::string_view suffix) {
+std::optional<Id> box_child(Transaction& document, Id node, std::string_view suffix) {
     const std::optional<Node> payload = document.node(node);
     if (!payload || !std::holds_alternative<SVGNode>(*payload)) return std::nullopt;
     const SVGNode& element = std::get<SVGNode>(*payload);
@@ -509,11 +507,11 @@ std::optional<Id> box_child(Document& document, Id node, std::string_view suffix
     return document.find(element.identity_attr.id + std::string{suffix});
 }
 
-std::optional<Id> box_outline(Document& document, Id node) { return box_child(document, node, "-rect"); }
+std::optional<Id> box_outline(Transaction& document, Id node) { return box_child(document, node, "-rect"); }
 
-std::optional<Id> box_label(Document& document, Id node) { return box_child(document, node, "-label"); }
+std::optional<Id> box_label(Transaction& document, Id node) { return box_child(document, node, "-label"); }
 
-bool is_marked_box(Document& document, Id node) {
+bool is_marked_box(Transaction& document, Id node) {
     const std::optional<Node> payload = document.node(node);
     if (!payload || !std::holds_alternative<SVGNode>(*payload)) return false;
     const SVGNode& element = std::get<SVGNode>(*payload);
@@ -523,7 +521,7 @@ bool is_marked_box(Document& document, Id node) {
     return std::get<Container::Group>(container.specific).data_kind == "box";
 }
 
-Outcome apply(Document& document, Id node, const SetFill& intent) {
+Outcome apply(Transaction& document, Id node, const SetFill& intent) {
     const std::optional<Id> outline = box_outline(document, node);
     if (!outline) {
         return set_element(document, node, intent, [value = intent.value](SVGNode& element) {
@@ -538,23 +536,21 @@ Outcome apply(Document& document, Id node, const SetFill& intent) {
     std::get<SVGNode>(*group).paint_attr.fill = intent.value;
     std::get<SVGNode>(*rect).paint_attr.fill = intent.value;
 
-    Transaction edit = document.transaction();
-    edit.update(node, std::move(*group));
-    edit.update(*outline, std::move(*rect));
-    commit_edit(edit);
+    document.update(node, std::move(*group));
+    document.update(*outline, std::move(*rect));
     return happened(Kind::Change, event::AttributeSet{
                                       name_of(document, node), std::string{SetFill::name},
                                       attribute_value_text(intent.value)});
 }
 
-Outcome apply(Document& document, Id node, const SetStroke& intent) {
+Outcome apply(Transaction& document, Id node, const SetStroke& intent) {
     return set_element(document, node, intent, [value = intent.value](SVGNode& element) {
         element.paint_attr.stroke = value;
         return true;
     });
 }
 
-Outcome apply(Document& document, Id node, const SetOpacity& intent) {
+Outcome apply(Transaction& document, Id node, const SetOpacity& intent) {
     if (!std::isfinite(intent.value) || intent.value < 0.0F || intent.value > 1.0F) {
         return refused(Kind::Change, fault::OpacityOutOfRange{intent.value});
     }
@@ -564,7 +560,7 @@ Outcome apply(Document& document, Id node, const SetOpacity& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetTransform& intent) {
+Outcome apply(Transaction& document, Id node, const SetTransform& intent) {
     if (!is_finite(intent.value)) return refused(Kind::Change, fault::NonFiniteValue{"transform"});
     return set_element(document, node, intent, [value = intent.value](SVGNode& element) {
         element.transform_attr.transform = value;
@@ -572,7 +568,7 @@ Outcome apply(Document& document, Id node, const SetTransform& intent) {
     });
 }
 
-Outcome apply(Document& document, Id node, const SetHref& intent) {
+Outcome apply(Transaction& document, Id node, const SetHref& intent) {
     return set_element(document, node, intent, [value = intent.value](SVGNode& element) {
         if (!std::holds_alternative<Text>(element.data)) return false;
         Text& text = std::get<Text>(element.data);
@@ -586,7 +582,7 @@ Outcome apply(Document& document, Id node, const SetHref& intent) {
 // writes the PlainText child. A text with none gets one; a text with several, as a parsed
 // document may have, keeps its first and drops the rest so the words are said once. A
 // PlainText handle names the character data directly and needs no walk.
-Outcome set_text(Document& document, Id node, const std::string& value, std::string_view attribute) {
+Outcome set_text(Transaction& document, Id node, const std::string& value, std::string_view attribute) {
     if (is_marked_box(document, node)) {
         if (const std::optional<Id> label = box_label(document, node)) {
             Outcome result = set_text(document, *label, value, attribute);
@@ -609,9 +605,7 @@ Outcome set_text(Document& document, Id node, const std::string& value, std::str
     if (std::holds_alternative<PlainText>(*payload)) {
         PlainText text = std::get<PlainText>(*payload);
         text.content = value;
-        Transaction edit = document.transaction();
-        edit.update(node, Node{std::move(text)});
-        commit_edit(edit);
+        document.update(node, Node{std::move(text)});
         return happened(Kind::Change, event::ContentSet{name_of(document, node), value});
     }
 
@@ -629,29 +623,27 @@ Outcome set_text(Document& document, Id node, const std::string& value, std::str
     std::optional<Node> first;
     if (!text_children.empty()) first = document.node(text_children.front());
 
-    Transaction edit = document.transaction();
     if (!first) {
         PlainText text;
         text.content = value;
-        edit.append_child(node, Node{std::move(text)});
+        document.append_child(node, Node{std::move(text)});
     } else {
         std::get<PlainText>(*first).content = value;
-        edit.update(text_children.front(), std::move(*first));
-        for (std::size_t index = 1; index < text_children.size(); ++index) edit.erase(text_children[index]);
+        document.update(text_children.front(), std::move(*first));
+        for (std::size_t index = 1; index < text_children.size(); ++index) document.erase(text_children[index]);
     }
-    commit_edit(edit);
     return happened(Kind::Change, event::ContentSet{name_of(document, node), value});
 }
 
-Outcome apply(Document& document, Id node, const SetText& intent) {
+Outcome apply(Transaction& document, Id node, const SetText& intent) {
     return set_text(document, node, intent.value, SetText::name);
 }
 
-Outcome apply(Document& document, Id node, const SetContent& intent) {
+Outcome apply(Transaction& document, Id node, const SetContent& intent) {
     return set_text(document, node, intent.value, SetContent::name);
 }
 
-Outcome apply(Document& document, Id node, const SetPoints& intent) {
+Outcome apply(Transaction& document, Id node, const SetPoints& intent) {
     return set_shape(document, node, intent, [value = intent.value](auto& specific) -> bool {
         if constexpr (requires { specific.points = value; }) {
             specific.points = value;
@@ -678,5 +670,6 @@ template<> Outcome Editor::handle<Set>(const Set& intent) {
         intent);
     const std::expected<Id, Refusal> node = resolve(reference);
     if (!node) return refused(Kind::Change, node.error());
-    return std::visit([this, node = *node](const auto& attribute) { return apply(document_, node, attribute); }, intent);
+    return std::visit(
+        [this, node = *node](const auto& attribute) { return apply(transaction(), node, attribute); }, intent);
 }

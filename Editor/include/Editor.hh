@@ -5,6 +5,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -40,6 +41,10 @@ public:
     // intent, so an intent this cannot translate is a build error rather than a
     // branch that quietly does nothing.
     Outcome translate(const ChangeIntent& intent);
+
+    // Apply several tree edits in order and publish them as one history entry. Each step
+    // sees the changes staged by the steps before it.
+    Outcome translate_batch(std::span<const TreeChangeIntent> intents, std::string summary);
 
     // A live window over the Editor-owned history, defaulting to 20 checkpoints. The
     // return value refers to the Editor and must not outlive it.
@@ -98,6 +103,12 @@ private:
     template<typename T>
     Outcome create(const T& intent);
 
+    Transaction& transaction() { return *active_transaction_; }
+    std::optional<Node> node(Id id) const;
+    std::vector<Id> children(Id parent) const;
+    std::optional<Id> parent(Id node) const;
+    std::optional<Id> find(std::string_view svg_id) const;
+
     // One entry per history position, with the commit id beside the outcome.
     // The deque is the array: a position indexes it in constant time and growth does
     // not move the entries. The id is checked when an entry is read, so a position
@@ -111,4 +122,6 @@ private:
     event::HistoryCursor history_cursor_;
 
     Document& document_;
+    Transaction* active_transaction_ = nullptr;
+    bool clear_history_after_edit_ = false;
 };

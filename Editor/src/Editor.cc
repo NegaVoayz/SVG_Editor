@@ -8,6 +8,8 @@
 #include <expected>
 #include <iostream>
 #include <optional>
+#include <span>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -91,26 +93,50 @@ Outcome Editor::translate(const ChangeIntent& intent) {
     sync_history();
     const std::size_t before_position = document_.position();
     const CommitId before_commit = document_.commit_id();
-    document_.begin_instruction();
     Outcome outcome = refused(Kind::Change, fault::InternalError{});
+
+    // History navigation is not a staged tree edit. It moves the Model checkout directly
+    // and therefore must not happen while a transaction is open.
+    if (std::holds_alternative<Undo>(intent) || std::holds_alternative<Redo>(intent) ||
+        std::holds_alternative<Checkout>(intent)) {
+        try {
+            outcome = std::visit([this](const auto& value) { return handle(value); }, intent);
+            sync_history();
+            return outcome;
+        } catch (const std::exception&) {
+            return refused(Kind::Change, fault::InternalError{});
+        }
+    }
+
+    Transaction edit = document_.transaction();
+    active_transaction_ = &edit;
+    document_.begin_instruction();
+    bool committed = false;
     try {
         outcome = std::visit([this](const auto& value) { return handle(value); }, intent);
+        if (outcome.ok() && !edit.empty()) {
+            commit_edit(edit);
+            committed = true;
+        }
     } catch (const std::exception& error) {
-        // Whatever refused - a handle that names nothing, a tree that would become
-        // illegal - the transaction that was open is gone and the Model rolled it back.
-        // The exception text is a diagnostic, not a user-facing message: the protocol
-        // only carries the refusal kind.
         if (const char* debug = std::getenv("SVG_EDITOR_DEBUG"); debug != nullptr && *debug != '\0') {
             std::cerr << "internal edit failure: " << error.what() << '\n';
         }
         outcome = refused(Kind::Change, fault::InternalError{});
     }
+    active_transaction_ = nullptr;
     document_.finish_instruction();
+
+    if (committed && clear_history_after_edit_) {
+        document_.clear_history(true);
+    }
+    clear_history_after_edit_ = false;
 
     const std::size_t after_position = document_.position();
     const CommitId after_commit = document_.commit_id();
-    if (document_.depth() != 0 && outcome.ok() && std::holds_alternative<Event>(outcome.result) &&
-        after_commit > before_commit && after_position > 0) {
+    if (committed && document_.depth() != 0 && outcome.ok() &&
+        std::holds_alternative<Event>(outcome.result) && after_commit > before_commit &&
+        after_position > 0) {
         // One intent is one commit, so one new id is the only shape an outcome can
         // describe. History navigation reports an event too, but moves the checkout
         // without writing a new block, and is excluded by edit_event_of.
@@ -130,19 +156,101 @@ Outcome Editor::translate(const ChangeIntent& intent) {
     return outcome;
 }
 
+Outcome Editor::translate_batch(std::span<const TreeChangeIntent> intents, std::string summary) {
+    if (intents.empty()) {
+        return refused(Kind::Change, fault::PluginError{"", "a transaction needs at least one edit"});
+    }
+    if (summary.empty()) {
+        return refused(Kind::Change, fault::PluginError{"", "a transaction needs a summary"});
+    }
+
+    sync_history();
+    const std::size_t before_position = document_.position();
+    const CommitId before_commit = document_.commit_id();
+    Outcome outcome = refused(Kind::Change, fault::InternalError{});
+    Transaction edit = document_.transaction();
+    active_transaction_ = &edit;
+    document_.begin_instruction();
+    bool committed = false;
+    try {
+        for (const TreeChangeIntent& intent : intents) {
+            outcome = std::visit([this](const auto& value) { return handle(value); }, intent);
+            if (!outcome.ok()) break;
+        }
+        if (outcome.ok()) {
+            if (edit.empty()) {
+                outcome = refused(Kind::Change,
+                                  fault::PluginError{"", "the transaction staged no changes"});
+            } else {
+                commit_edit(edit);
+                committed = true;
+                outcome = happened(Kind::Change, event::PluginTransaction{summary, intents.size()});
+            }
+        }
+    } catch (const std::exception& error) {
+        if (const char* debug = std::getenv("SVG_EDITOR_DEBUG"); debug != nullptr && *debug != '\0') {
+            std::cerr << "internal plugin transaction failure: " << error.what() << '\n';
+        }
+        outcome = refused(Kind::Change, fault::PluginError{"", "the transaction failed"});
+    }
+    active_transaction_ = nullptr;
+    document_.finish_instruction();
+
+    const std::size_t after_position = document_.position();
+    const CommitId after_commit = document_.commit_id();
+    if (committed && after_commit > before_commit && after_position == before_position + 1) {
+        record_history_event(after_position - 1, after_commit,
+                             event::EditEvent{std::get<event::PluginTransaction>(outcome.event())});
+    } else if (committed) {
+        outcome = refused(Kind::Change, fault::PluginError{"", "the transaction did not create one history entry"});
+    }
+    sync_history();
+    return outcome;
+}
+
 std::expected<Id, Refusal> Editor::resolve(const NodeRef& reference) const {
-    const std::optional<Id> found = look_up(document_, reference);
+    std::optional<Id> found;
+    if (std::holds_alternative<RootRef>(reference)) {
+        const Id root = active_transaction_ ? active_transaction_->root() : document_.root();
+        if (root != no_id) found = root;
+    } else if (std::holds_alternative<HandleRef>(reference)) {
+        const Id id = std::get<HandleRef>(reference).id;
+        if ((active_transaction_ ? active_transaction_->node(id) : document_.node(id))) found = id;
+    } else {
+        const std::string& name = std::get<SvgIdRef>(reference).name;
+        found = active_transaction_ ? active_transaction_->find(name) : document_.find(name);
+        if (!found && name == "svg") {
+            const Id root = active_transaction_ ? active_transaction_->root() : document_.root();
+            if (root != no_id) found = root;
+        }
+    }
     if (found) return *found;
     return std::unexpected(Refusal{fault::MissingShape{reference}});
 }
 
 std::expected<Id, Refusal> Editor::resolve_container(const NodeRef& reference) const {
-    const std::optional<Id> found = look_up(document_, reference);
+    const std::expected<Id, Refusal> found = resolve(reference);
     if (!found) return std::unexpected(Refusal{fault::MissingContainer{reference}});
 
-    const std::optional<Node> payload = document_.node(*found);
+    const std::optional<Node> payload = node(*found);
     if (!payload || !is_container(*payload)) {
         return std::unexpected(Refusal{fault::NotContainer{reference}});
     }
     return *found;
+}
+
+std::optional<Node> Editor::node(Id id) const {
+    return active_transaction_ ? active_transaction_->node(id) : document_.node(id);
+}
+
+std::vector<Id> Editor::children(Id parent) const {
+    return active_transaction_ ? active_transaction_->children(parent) : document_.children(parent);
+}
+
+std::optional<Id> Editor::parent(Id id) const {
+    return active_transaction_ ? active_transaction_->parent(id) : document_.parent(id);
+}
+
+std::optional<Id> Editor::find(std::string_view svg_id) const {
+    return active_transaction_ ? active_transaction_->find(svg_id) : document_.find(svg_id);
 }

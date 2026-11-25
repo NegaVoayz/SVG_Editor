@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "History.hh"
@@ -176,6 +177,17 @@ public:
     // second hive on the same checkout id.
     bool empty() const { return !changed_; }
 
+    // --- transaction-scoped views ---
+
+    // Reads see every edit staged so far, then fall back to the checkout the transaction
+    // was opened from. A plugin batch uses the same view for each of its typed Intents, so
+    // a later instruction can name a node an earlier instruction created.
+    Id root() const;
+    std::optional<Node> node(Id id) const;
+    std::vector<Id> children(Id parent) const;
+    std::optional<Id> parent(Id node) const;
+    std::optional<Id> find(std::string_view svg_id) const;
+
     // Add a new node as the last child of a parent. The last place is the cheap
     // end for the link layout, and the new node's handle is returned.
     Id append_child(Id parent, Node payload);
@@ -215,6 +227,7 @@ private:
 
     Document& document_;
     TreeStore::Edit edit_;
+    std::unordered_set<Id> erased_;
     bool changed_ = false;
     bool closed_ = false;
 };

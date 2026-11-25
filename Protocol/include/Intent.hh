@@ -342,3 +342,9 @@ using FileIntent = std::variant<Init, Read, Save>;
 using ChangeIntent =
     std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, Set, SetCanvas, Undo, Redo,
                  Checkout>;
+
+// The tree edits a plugin may combine into one atomic transaction. History navigation and
+// the canvas baseline are complete instructions of their own: they do not share the
+// transaction that moves or changes tree nodes.
+using TreeChangeIntent =
+    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, Set>;

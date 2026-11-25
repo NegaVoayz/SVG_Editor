@@ -105,17 +105,17 @@ std::optional<Refusal> dimension_problem(const CreateBox& intent) {
     return nonnegative("height", intent.height);
 }
 
-std::optional<Refusal> subtree_id_problem(const Document& document, const Subtree& subtree,
+std::optional<Refusal> subtree_id_problem(const Transaction& transaction, const Subtree& subtree,
                                           std::unordered_set<std::string>& seen) {
     if (std::holds_alternative<SVGNode>(subtree.payload)) {
         const SVGNode& element = std::get<SVGNode>(subtree.payload);
         const std::string& id = element.identity_attr.id;
         if (!valid_svg_id(id)) return fault::InvalidId{id};
         if (reserved_svg_id(id)) return fault::ReservedId{id};
-        if (document.find(id) || !seen.insert(id).second) return fault::DuplicateId{id};
+        if (transaction.find(id) || !seen.insert(id).second) return fault::DuplicateId{id};
     }
     for (const Subtree& child : subtree.children) {
-        if (std::optional<Refusal> problem = subtree_id_problem(document, child, seen)) return problem;
+        if (std::optional<Refusal> problem = subtree_id_problem(transaction, child, seen)) return problem;
     }
     return std::nullopt;
 }
@@ -195,20 +195,19 @@ Outcome Editor::create(const T& intent) {
 
     Subtree built = new_element(intent);
     std::unordered_set<std::string> ids;
-    if (std::optional<Refusal> id_problem = subtree_id_problem(document_, built, ids)) {
+    if (std::optional<Refusal> id_problem = subtree_id_problem(transaction(), built, ids)) {
         return refused(Kind::Change, std::move(*id_problem));
     }
     const std::expected<Id, Refusal> parent = resolve_container(intent.parent);
     if (!parent) return refused(Kind::Change, parent.error());
 
-    // Whatever the kind brought is one instruction, so the Model writes the whole tree in
-    // one transaction and one undo takes it back.
-    Transaction edit = document_.transaction();
+    // The outer translator owns the transaction. A plugin batch can continue staging
+    // against this create, and one commit still makes the whole batch undoable together.
+    Transaction& edit = transaction();
     const Id node = edit.append_subtree(*parent, std::move(built));
-    commit_edit(edit);
     const bool parent_named = intent.parent_named || !std::holds_alternative<RootRef>(intent.parent);
     return happened(Kind::Change,
-                    event::Created{name_of(document_, node), name_of(document_, *parent), parent_named});
+                    event::Created{name_of(edit, node), name_of(edit, *parent), parent_named});
 }
 
 // The second level of the dispatch: a create is one instruction, and which element it builds

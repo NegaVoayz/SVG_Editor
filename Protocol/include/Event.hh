@@ -133,11 +133,19 @@ struct Saved {
     std::size_t elements = 0;
 };
 
+// A plugin transaction is one history entry even when it contains several typed edits.
+// The summary is plugin-owned presentation text and is retained so undo and redo replay
+// the same commit description.
+struct PluginTransaction {
+    std::string summary;
+    std::size_t steps = 0;
+};
+
 // Every event a history entry can carry. Undo and redo are reports about a history move,
 // not entries of their own, so they are kept out of the replayable edit vocabulary.
 using EditEvent = std::variant<Created, Deleted, Moved, Scaled, AddedTo, MovedToFront, MovedToBack, Grouped,
                                Ungrouped, AttributeSet, ContentSet, CanvasSet, NothingMoved, AlreadyFront,
-                               AlreadyBack, Initialized, Opened, Saved>;
+                               AlreadyBack, Initialized, Opened, Saved, PluginTransaction>;
 
 // One committed edit in the replay log. The id is the hive's own commit id; when the
 // editor commits explicitly it is also the id every participating hive uses.
@@ -212,4 +220,4 @@ using Event = std::variant<event::Created, event::Deleted, event::Moved, event::
                            event::MovedToFront, event::MovedToBack, event::Grouped, event::Ungrouped,
                            event::AttributeSet, event::ContentSet, event::CanvasSet, event::Undone, event::Redone,
                            event::CheckedOut, event::NothingMoved, event::AlreadyFront, event::AlreadyBack,
-                           event::Initialized, event::Opened, event::Saved>;
+                           event::Initialized, event::Opened, event::Saved, event::PluginTransaction>;

@@ -164,6 +164,13 @@ struct TextCannotScale {};
 // failed. It is still a refusal, but it has no user-facing detail to expose.
 struct InternalError {};
 
+// A plugin command refused in its own words. The plugin and message stay data so undo,
+// diagnostics and another front end can present the same failure without parsing stdout.
+struct PluginError {
+    std::string plugin;
+    std::string message;
+};
+
 }  // namespace fault
 
 using Refusal = std::variant<fault::NoDocument, fault::MissingShape, fault::MissingContainer, fault::NotContainer,
@@ -186,4 +193,5 @@ using Refusal = std::variant<fault::NoDocument, fault::MissingShape, fault::Miss
                              fault::RootIsNotContainer, fault::RootIsNotSvg, fault::MissingSourcePath,
                              fault::CannotReadFile, fault::CannotWriteFile, fault::InvalidSvg,
                              fault::IncompatibleLengths,
-                             fault::TextCannotMove, fault::TextCannotScale, fault::InternalError>;
+                             fault::TextCannotMove, fault::TextCannotScale, fault::InternalError,
+                             fault::PluginError>;

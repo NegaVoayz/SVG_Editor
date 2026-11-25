@@ -71,10 +71,10 @@ struct CascadePlan {
 // The plan is collected before a transaction opens, so one bad param refuses the whole
 // cascade without leaving a partial edit behind.
 template<typename Apply>
-std::optional<Refusal> plan_descendants(const Document& document, Id parent, const Transform& operation, Apply apply,
+std::optional<Refusal> plan_descendants(const Transaction& transaction, Id parent, const Transform& operation, Apply apply,
                                         CascadePlan& plan) {
-    for (const Id child : document.children(parent)) {
-        std::optional<Node> payload = document.node(child);
+    for (const Id child : transaction.children(parent)) {
+        std::optional<Node> payload = transaction.node(child);
         if (!payload || std::holds_alternative<PlainText>(*payload)) continue;
 
         // Pre-multiplying here applies to this node and everything under it, so descending
@@ -98,28 +98,27 @@ std::optional<Refusal> plan_descendants(const Document& document, Id parent, con
             if (std::optional<Refusal> problem = apply(*payload)) return problem;
             plan.params.emplace_back(child, std::move(*payload));
         }
-        if (std::optional<Refusal> problem = plan_descendants(document, child, operation, apply, plan)) {
+        if (std::optional<Refusal> problem = plan_descendants(transaction, child, operation, apply, plan)) {
             return problem;
         }
     }
     return std::nullopt;
 }
 
-void commit_cascade(Document& document, CascadePlan& plan) {
+void stage_cascade(Transaction& edit, CascadePlan& plan) {
     if (plan.params.empty() && plan.transformed.empty()) return;
-    Transaction edit = document.transaction();
     for (auto& [id, payload] : plan.params) edit.update(id, std::move(payload));
     for (auto& [id, payload] : plan.transformed) edit.update(id, std::move(payload));
-    commit_edit(edit);
 }
 
 }  // namespace
 
 template<> Outcome Editor::handle<Move>(const Move& intent) {
+    Transaction& edit = transaction();
     const std::expected<Id, Refusal> node = resolve(intent.node);
     if (!node) return refused(Kind::Change, node.error());
 
-    std::optional<Node> payload = document_.node(*node);
+    std::optional<Node> payload = edit.node(*node);
     if (!payload) return refused(Kind::Change, fault::InternalError{});
 
     const std::expected<EditMode, Refusal> mode = resolve_mode(*payload, intent.target, intent.scope);
@@ -131,11 +130,11 @@ template<> Outcome Editor::handle<Move>(const Move& intent) {
                              std::get<Length>(intent.dy).value == 0.0F;
     if (zero_offset) return happened(Kind::Change, event::NothingMoved{});
 
-    const event::NodeName named = name_of(document_, *node);
+    const event::NodeName named = name_of(edit, *node);
     const fault::EmptyContainer empty{std::string{named.element}, named.svg_id};
 
     if ((*mode == EditMode::Transform || *mode == EditMode::ContainerTransform) && is_container(*payload) &&
-        document_.children(*node).empty()) {
+        edit.children(*node).empty()) {
         return refused(Kind::Change, empty);
     }
 
@@ -157,9 +156,7 @@ template<> Outcome Editor::handle<Move>(const Move& intent) {
         if (!moved) return refused(Kind::Change, fault::IncompatibleLengths{intent.dx, current.e});
         std::get<SVGNode>(*payload).transform_attr.transform = *moved;
 
-        Transaction edit = document_.transaction();
         edit.update(*node, std::move(*payload));
-        commit_edit(edit);
         return happened(Kind::Change, event::Moved{named, intent.dx, intent.dy, *mode, 1});
     }
 
@@ -167,28 +164,27 @@ template<> Outcome Editor::handle<Move>(const Move& intent) {
         std::optional<Refusal> problem = Geometry::translate_params(*payload, intent.dx, intent.dy);
         if (problem) return refused(Kind::Change, std::move(*problem));
 
-        Transaction edit = document_.transaction();
         edit.update(*node, std::move(*payload));
-        commit_edit(edit);
         return happened(Kind::Change, event::Moved{named, intent.dx, intent.dy, EditMode::Params, 1});
     }
 
     const Transform operation = translated(intent.dx, intent.dy);
     CascadePlan plan;
     std::optional<Refusal> problem = plan_descendants(
-        document_, *node, operation,
+        edit, *node, operation,
         [&intent](Node& child) { return Geometry::translate_params(child, intent.dx, intent.dy); }, plan);
     if (problem) return refused(Kind::Change, std::move(*problem));
     if (plan.params.empty() && plan.transformed.empty()) {
         return refused(Kind::Change, empty);
     }
-    commit_cascade(document_, plan);
+    stage_cascade(edit, plan);
     return happened(Kind::Change,
                     event::Moved{named, intent.dx, intent.dy, EditMode::Cascade,
                                  plan.params.size() + plan.transformed.size()});
 }
 
 template<> Outcome Editor::handle<ScaleBy>(const ScaleBy& intent) {
+    Transaction& edit = transaction();
     const std::expected<Id, Refusal> node = resolve(intent.node);
     if (!node) return refused(Kind::Change, node.error());
 
@@ -196,17 +192,17 @@ template<> Outcome Editor::handle<ScaleBy>(const ScaleBy& intent) {
         return refused(Kind::Change, fault::ScaleFactorNotPositive{});
     }
 
-    std::optional<Node> payload = document_.node(*node);
+    std::optional<Node> payload = edit.node(*node);
     if (!payload) return refused(Kind::Change, fault::InternalError{});
 
     const std::expected<EditMode, Refusal> mode = resolve_mode(*payload, intent.target, intent.scope);
     if (!mode) return refused(Kind::Change, mode.error());
 
-    const event::NodeName named = name_of(document_, *node);
+    const event::NodeName named = name_of(edit, *node);
     const fault::EmptyContainer empty{std::string{named.element}, named.svg_id};
 
     if ((*mode == EditMode::Transform || *mode == EditMode::ContainerTransform) && is_container(*payload) &&
-        document_.children(*node).empty()) {
+        edit.children(*node).empty()) {
         return refused(Kind::Change, empty);
     }
 
@@ -220,9 +216,7 @@ template<> Outcome Editor::handle<ScaleBy>(const ScaleBy& intent) {
         if (!scaled_transform) return refused(Kind::Change, fault::InternalError{});
         std::get<SVGNode>(*payload).transform_attr.transform = *scaled_transform;
 
-        Transaction edit = document_.transaction();
         edit.update(*node, std::move(*payload));
-        commit_edit(edit);
         return happened(Kind::Change, event::Scaled{named, intent.factor, *mode, 1});
     }
 
@@ -230,28 +224,27 @@ template<> Outcome Editor::handle<ScaleBy>(const ScaleBy& intent) {
         std::optional<Refusal> problem = Geometry::scale_params(*payload, intent.factor);
         if (problem) return refused(Kind::Change, std::move(*problem));
 
-        Transaction edit = document_.transaction();
         edit.update(*node, std::move(*payload));
-        commit_edit(edit);
         return happened(Kind::Change, event::Scaled{named, intent.factor, EditMode::Params, 1});
     }
 
     const Transform operation = scaled(intent.factor, intent.factor);
     CascadePlan plan;
     std::optional<Refusal> problem = plan_descendants(
-        document_, *node, operation,
+        edit, *node, operation,
         [&intent](Node& child) { return Geometry::scale_params(child, intent.factor); }, plan);
     if (problem) return refused(Kind::Change, std::move(*problem));
     if (plan.params.empty() && plan.transformed.empty()) {
         return refused(Kind::Change, empty);
     }
-    commit_cascade(document_, plan);
+    stage_cascade(edit, plan);
     return happened(Kind::Change,
                     event::Scaled{named, intent.factor, EditMode::Cascade,
                                   plan.params.size() + plan.transformed.size()});
 }
 
 template<> Outcome Editor::handle<SetCanvas>(const SetCanvas& intent) {
+    Transaction& edit = transaction();
     const std::optional<LengthPercentage> width = present_length_percentage(intent.width);
     const std::optional<LengthPercentage> height = present_length_percentage(intent.height);
     if (width && !is_finite(*width)) {
@@ -267,8 +260,8 @@ template<> Outcome Editor::handle<SetCanvas>(const SetCanvas& intent) {
         return refused(Kind::Change, fault::NonPositiveCanvas{"height"});
     }
 
-    const Id root = document_.root();
-    std::optional<Node> payload = document_.node(root);
+    const Id root = edit.root();
+    std::optional<Node> payload = edit.node(root);
     if (!payload || !std::holds_alternative<SVGNode>(*payload)) {
         return refused(Kind::Change, fault::NoRootElement{});
     }
@@ -285,12 +278,7 @@ template<> Outcome Editor::handle<SetCanvas>(const SetCanvas& intent) {
     if (width) size.width = maybe_length_percentage(*width);
     if (height) size.height = maybe_length_percentage(*height);
 
-    Transaction edit = document_.transaction();
     edit.update(root, std::move(*payload));
-    commit_edit(edit);
-    // The canvas is what the frame behind the drawing is from here on, so the way back to
-    // the canvas before it goes with the history that remembered it. Like `init`, `read`
-    // and `save`, this is a point outside the editable history rather than an edit in it.
-    document_.clear_history(true);
+    clear_history_after_edit_ = true;
     return happened(Kind::Change, event::CanvasSet{size.width, size.height});
 }

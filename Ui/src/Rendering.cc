@@ -503,6 +503,9 @@ struct EventText {
     std::string operator()(const event::Saved& saved) const {
         return "saved to " + quote_if_needed(saved.path) + " (" + element_count_text(saved.elements) + ")";
     }
+    std::string operator()(const event::PluginTransaction& transaction) const {
+        return transaction.summary;
+    }
     template <class T>
     std::string operator()(const T&) const {
         static_assert(always_false<T>, "no text for this event alternative");
@@ -690,6 +693,10 @@ struct RefusalText {
         return "error: a text node has no coordinates and no transform to scale";
     }
     std::string operator()(const fault::InternalError&) const { return "error: internal error"; }
+    std::string operator()(const fault::PluginError& error) const {
+        const std::string owner = error.plugin.empty() ? std::string{} : "plugin " + quoted(error.plugin) + ": ";
+        return "error: " + owner + error.message;
+    }
     template <class T>
     std::string operator()(const T&) const {
         static_assert(always_false<T>, "no text for this refusal alternative");
@@ -802,6 +809,8 @@ std::string render(const HistoryView& view) {
 }
 
 std::string render(const ZoomView& view) { return "zoom " + number_text(view.factor) + "x"; }
+
+std::string render(const PluginText& view) { return view.text; }
 
 std::string render(const Outcome& outcome) { return std::visit(OutcomeText{}, outcome.result); }
 

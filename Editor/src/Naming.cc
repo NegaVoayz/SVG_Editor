@@ -22,3 +22,17 @@ event::NodeName name_of(const Document& document, Id node) {
     if (parent) return name_of(document, *parent);
     return event::NodeName{"text", {}};
 }
+
+event::NodeName name_of(const Transaction& transaction, Id node) {
+    const std::optional<Node> payload = transaction.node(node);
+    if (!payload) return event::NodeName{"unknown", {}};
+
+    if (std::holds_alternative<SVGNode>(*payload)) {
+        const SVGNode& element = std::get<SVGNode>(*payload);
+        return event::NodeName{element_name(element), element.identity_attr.id};
+    }
+
+    const std::optional<Id> parent = transaction.parent(node);
+    if (parent) return name_of(transaction, *parent);
+    return event::NodeName{"text", {}};
+}

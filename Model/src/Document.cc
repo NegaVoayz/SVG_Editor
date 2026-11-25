@@ -3,8 +3,27 @@
 #include <stdexcept>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "TreeStore.hh"
+
+namespace {
+
+struct Links {
+    Id parent;
+    Id previous;
+    Id next;
+};
+
+Links links_of(const Node& node) {
+    return std::visit(
+        [](const auto& payload) {
+            return Links{payload.parent_id, payload.previous_sibling, payload.next_sibling};
+        },
+        node);
+}
+
+}  // namespace
 
 Id Document::root() const { return store_.root(); }
 
@@ -133,6 +152,57 @@ void Transaction::require_open() const {
     if (closed_) throw std::logic_error("Transaction: this edit is already closed");
 }
 
+Id Transaction::root() const { return document_.root(); }
+
+std::optional<Node> Transaction::node(Id id) const {
+    if (closed_ || erased_.contains(id)) return std::nullopt;
+    if (const auto staged = edit_.find(id)) return staged->get();
+    return document_.node(id);
+}
+
+std::vector<Id> Transaction::children(Id parent) const {
+    std::vector<Id> result;
+    const std::optional<Node> holder = node(parent);
+    if (!holder) return result;
+    const std::optional<ChildAttr> attr = child_attr_of(*holder);
+    if (!attr) return result;
+
+    for (Id child = attr->first_child; child != no_id;) {
+        const std::optional<Node> payload = node(child);
+        if (!payload) throw std::logic_error("Transaction: a child link names no live node");
+        result.push_back(child);
+        child = links_of(*payload).next;
+    }
+    return result;
+}
+
+std::optional<Id> Transaction::parent(Id id) const {
+    const std::optional<Node> payload = node(id);
+    if (!payload) return std::nullopt;
+    const Id above = links_of(*payload).parent;
+    return above == no_id ? std::nullopt : std::optional<Id>{above};
+}
+
+std::optional<Id> Transaction::find(std::string_view svg_id) const {
+    if (svg_id.empty()) return std::nullopt;
+    const Id start = root();
+    if (start == no_id) return std::nullopt;
+
+    std::vector<Id> pending{start};
+    while (!pending.empty()) {
+        const Id current = pending.back();
+        pending.pop_back();
+        const std::optional<Node> payload = node(current);
+        if (!payload) continue;
+        if (std::holds_alternative<SVGNode>(*payload) &&
+            std::get<SVGNode>(*payload).identity_attr.id == svg_id) {
+            return current;
+        }
+        for (const Id child : children(current)) pending.push_back(child);
+    }
+    return std::nullopt;
+}
+
 Id Transaction::append_child(Id parent, Node payload) { return insert_at(parent, no_id, std::move(payload)); }
 
 Id Transaction::append_subtree(Id parent, Subtree subtree) {
@@ -164,6 +234,16 @@ void Transaction::update(Id node, Node payload) {
 
 void Transaction::erase(Id node) {
     require_open();
+    std::vector<Id> pending{node};
+    std::vector<Id> removed;
+    while (!pending.empty()) {
+        const Id current = pending.back();
+        pending.pop_back();
+        if (erased_.contains(current)) continue;
+        for (const Id child : children(current)) pending.push_back(child);
+        removed.push_back(current);
+    }
+    erased_.insert(removed.begin(), removed.end());
     document_.store_.erase_subtree(edit_, node);
     changed_ = true;
 }

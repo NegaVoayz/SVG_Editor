@@ -75,6 +75,12 @@ struct ZoomView {
     float factor;
 };
 
+// A plugin command's read result. The text is already in the form the front end prints;
+// the surrounding Outcome still says whether the command succeeded and what produced it.
+struct PluginText {
+    std::string text;
+};
+
 // One of the two reads, or nothing: an outcome that is a change or a failure carries its
 // sentence instead of a view.
-using View = std::variant<std::monostate, TreeView, NodeView, HistoryView, ZoomView>;
+using View = std::variant<std::monostate, TreeView, NodeView, HistoryView, ZoomView, PluginText>;
