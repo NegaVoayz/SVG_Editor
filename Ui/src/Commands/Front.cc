@@ -4,7 +4,8 @@ namespace {
 
 Request parse_front(const Words& words) {
     expect(words.size(), 2, "front takes '<id>'");
-    return Front{reference_of(words[1])};
+    return svg_editor::operation::Operation{
+        svg_editor::operation::Front{reference_of(words[1])}};
 }
 
 }  // namespace

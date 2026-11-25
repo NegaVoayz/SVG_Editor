@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstddef>
+#include <expected>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Intent.hh"
@@ -14,9 +16,8 @@
 
 namespace svg_editor::interpreter {
 
-// The privileged interface used while an interpreter callback runs. It is valid only for
-// the duration of the callback. Command plugins get the narrower frontend session from
-// Plugin.hh instead.
+// The privileged backend view used only while an interpreter callback runs. Frontend
+// command plugins never receive this type; they receive the IR-only session in Plugin.hh.
 class BackendSession {
 public:
     virtual ~BackendSession() = default;
@@ -43,10 +44,71 @@ struct ProjectedEntity {
 
 using ProjectFunction =
     std::optional<ProjectedEntity> (*)(Id node, BackendSession& session);
-using InterceptFunction =
-    std::optional<Outcome> (*)(const Intent& intent, BackendSession& session);
-using CreateBoxFunction =
-    Outcome (*)(const operation::CreateBox& intent, BackendSession& session);
+
+enum class Disposition {
+    Pass,
+    Translate,
+    Refuse,
+    Report,
+};
+
+// An operation plugin answers with frontend-facing data. Translate is one atomic backend
+// batch; Refuse and Report never touch the backend.
+struct PluginResult {
+    Disposition disposition = Disposition::Pass;
+    std::vector<TreeChangeIntent> edits;
+    std::string summary;
+    ir::Report report;
+    ir::Failure failure;
+
+    static PluginResult pass() { return {}; }
+
+    static PluginResult translated(std::vector<TreeChangeIntent> edits, std::string summary) {
+        PluginResult result;
+        result.disposition = Disposition::Translate;
+        result.edits = std::move(edits);
+        result.summary = std::move(summary);
+        return result;
+    }
+
+    static PluginResult refused(ir::Failure failure) {
+        PluginResult result;
+        result.disposition = Disposition::Refuse;
+        result.failure = std::move(failure);
+        return result;
+    }
+
+    static PluginResult reported(ir::Report report) {
+        PluginResult result;
+        result.disposition = Disposition::Report;
+        result.report = std::move(report);
+        return result;
+    }
+};
+
+// The target anchor is already resolved by the interpreter. A plugin therefore works in
+// terms of its durable backend anchor and never receives a storage handle selected by the
+// frontend.
+using InterceptFunction = PluginResult (*)(const Intent& intent, BackendSession& session,
+                                           Id anchor);
+
+struct ParsedOperationView {
+    std::string_view phrase;
+    std::span<const std::string> arguments;
+};
+
+using ParseOperationFunction =
+    std::expected<operation::ExtensionOperation, ir::Failure> (*)(ParsedOperationView operation);
+
+using TranslateOperationFunction =
+    PluginResult (*)(const operation::ExtensionOperation& operation, BackendSession& session);
+
+struct ExtensionDeclaration {
+    std::string phrase;
+    std::string help;
+    ParseOperationFunction parse = nullptr;
+    TranslateOperationFunction translate = nullptr;
+};
 
 struct DataRegistration {
     std::string plugin_id;
@@ -57,12 +119,14 @@ struct DataRegistration {
 struct OperationRegistration {
     std::string plugin_id;
     std::string type_id;
+    std::optional<ExtensionDeclaration> extension;
     InterceptFunction intercept = nullptr;
 };
 
 class DataPluginSet {
 public:
     [[nodiscard]] bool add(DataRegistration registration);
+
     [[nodiscard]] std::span<const DataRegistration> registrations() const {
         return registrations_;
     }
@@ -76,17 +140,14 @@ private:
 class OperationPluginSet {
 public:
     [[nodiscard]] bool add(OperationRegistration registration);
-    void set_create_box(CreateBoxFunction function) { create_box_ = function; }
 
     [[nodiscard]] std::span<const OperationRegistration> registrations() const {
         return registrations_;
     }
-    [[nodiscard]] CreateBoxFunction create_box() const { return create_box_; }
     [[nodiscard]] const std::vector<std::string>& warnings() const { return warnings_; }
 
 private:
     std::vector<OperationRegistration> registrations_;
-    CreateBoxFunction create_box_ = nullptr;
     std::vector<std::string> warnings_;
 };
 
@@ -95,12 +156,13 @@ inline bool DataPluginSet::add(DataRegistration registration) {
         warnings_.push_back("data registration has no plugin id");
         return false;
     }
-    if (!ir::valid_type_id(registration.descriptor.id)) {
-        warnings_.push_back("invalid frontend type id: " + registration.descriptor.id);
+    if (registration.project == nullptr) {
+        warnings_.push_back("incomplete data registration for " + registration.descriptor.id);
         return false;
     }
-    if (registration.descriptor.display_name.empty() || registration.project == nullptr) {
-        warnings_.push_back("incomplete data registration for " + registration.descriptor.id);
+    if (const std::optional<std::string> problem =
+            ir::validate_schema(registration.descriptor)) {
+        warnings_.push_back(*problem);
         return false;
     }
     registrations_.push_back(std::move(registration));
@@ -108,10 +170,37 @@ inline bool DataPluginSet::add(DataRegistration registration) {
 }
 
 inline bool OperationPluginSet::add(OperationRegistration registration) {
-    if (registration.plugin_id.empty() || !ir::valid_type_id(registration.type_id) ||
-        registration.intercept == nullptr) {
-        warnings_.push_back("incomplete operation registration");
+    if (registration.plugin_id.empty() || !ir::valid_type_id(registration.type_id)) {
+        warnings_.push_back("operation registration has an invalid plugin or type id");
         return false;
+    }
+    if (!registration.extension && registration.intercept == nullptr) {
+        warnings_.push_back("operation registration has no parser or interceptor");
+        return false;
+    }
+    if (registration.extension) {
+        const ExtensionDeclaration& extension = *registration.extension;
+        if (extension.phrase.empty() || extension.phrase.find_first_of(" \t\r\n") == 0 ||
+            extension.phrase.find("  ") != std::string::npos || extension.parse == nullptr ||
+            extension.translate == nullptr || extension.help.empty()) {
+            warnings_.push_back("invalid extension operation for " + registration.type_id);
+            return false;
+        }
+        for (const OperationRegistration& existing : registrations_) {
+            if (existing.extension && existing.extension->phrase == extension.phrase) {
+                warnings_.push_back("duplicate extension operation: " + extension.phrase);
+                return false;
+            }
+        }
+    }
+    if (registration.intercept != nullptr) {
+        for (const OperationRegistration& existing : registrations_) {
+            if (existing.type_id == registration.type_id && existing.intercept != nullptr) {
+                warnings_.push_back("duplicate operation interceptor for " +
+                                    registration.type_id);
+                return false;
+            }
+        }
     }
     registrations_.push_back(std::move(registration));
     return true;

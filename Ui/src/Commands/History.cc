@@ -10,7 +10,7 @@ namespace {
 
 Request parse_history(const Words& words) {
     expect_between(words.size(), 1, 2, "history takes an optional count");
-    ShowHistory intent;
+    svg_editor::operation::ShowHistory intent;
     if (words.size() == 2) {
         std::size_t limit = 0;
         const std::string& word = words[1];
@@ -20,7 +20,7 @@ Request parse_history(const Words& words) {
         }
         intent.limit = limit;
     }
-    return intent;
+    return svg_editor::operation::Operation{intent};
 }
 
 }  // namespace

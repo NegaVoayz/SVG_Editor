@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "IntentParser.hh"  // what a reader gives back
-#include "NodeRef.hh"       // how a word names a node
+#include "Operation.hh"     // how a word names a frontend entity
 #include "SVGNode.hh"       // the values a word may spell
 
 // The shape of a reader, and the words it reads. Everything here is inside the front end:
@@ -42,4 +42,4 @@ LengthPercentage length_of(const std::string& word);
 Color color_of(const std::string& word);
 std::vector<Shape::Point> points_of(const std::string& word);
 float factor_of(const std::string& word);
-NodeRef reference_of(const std::string& word);
+svg_editor::operation::EntityRef reference_of(const std::string& word);

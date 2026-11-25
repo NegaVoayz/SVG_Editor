@@ -8,8 +8,8 @@
 #include "Syntax.hh"
 
 struct CommandSelectors {
-    EditTarget target = EditTarget::Default;
-    EditScope scope = EditScope::Default;
+    svg_editor::operation::EditTarget target = svg_editor::operation::EditTarget::Default;
+    svg_editor::operation::EditScope scope = svg_editor::operation::EditScope::Default;
 };
 
 // The two selectors are independent words, so either order reads the same. A target or a
@@ -20,31 +20,32 @@ inline CommandSelectors edit_selectors(const Words& words, std::size_t first, st
     for (std::size_t index = first; index < words.size(); ++index) {
         const std::string& word = words[index];
         if (word == "transform") {
-            if (selectors.target != EditTarget::Default) {
+            if (selectors.target != svg_editor::operation::EditTarget::Default) {
                 throw ParseFailed{owner + " takes one target selector: transform or params"};
             }
-            selectors.target = EditTarget::Transform;
+            selectors.target = svg_editor::operation::EditTarget::Transform;
         } else if (word == "params" || word == "direct") {
-            if (selectors.target != EditTarget::Default) {
+            if (selectors.target != svg_editor::operation::EditTarget::Default) {
                 throw ParseFailed{owner + " takes one target selector: transform or params"};
             }
-            selectors.target = EditTarget::Params;
+            selectors.target = svg_editor::operation::EditTarget::Params;
         } else if (word == "cascade") {
-            if (selectors.scope != EditScope::Default) {
+            if (selectors.scope != svg_editor::operation::EditScope::Default) {
                 throw ParseFailed{owner + " takes one scope selector: cascade or restrict"};
             }
-            selectors.scope = EditScope::Cascade;
+            selectors.scope = svg_editor::operation::EditScope::Cascade;
         } else if (word == "restrict") {
-            if (selectors.scope != EditScope::Default) {
+            if (selectors.scope != svg_editor::operation::EditScope::Default) {
                 throw ParseFailed{owner + " takes one scope selector: cascade or restrict"};
             }
-            selectors.scope = EditScope::Restrict;
+            selectors.scope = svg_editor::operation::EditScope::Restrict;
         } else {
             throw ParseFailed{"unknown " + owner + " selector " + quote_if_needed(word) +
                               ": expected transform, params, cascade or restrict"};
         }
     }
-    if (selectors.target == EditTarget::Transform && selectors.scope != EditScope::Default) {
+    if (selectors.target == svg_editor::operation::EditTarget::Transform &&
+        selectors.scope != svg_editor::operation::EditScope::Default) {
         throw ParseFailed{"transform does not take cascade or restrict"};
     }
     return selectors;

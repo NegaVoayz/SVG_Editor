@@ -6,7 +6,8 @@ namespace {
 Request parse_scale(const Words& words) {
     expect_between(words.size(), 3, 5, "scale takes '<id> <factor> [transform|params] [cascade|restrict]'");
     const CommandSelectors selectors = edit_selectors(words, 3, "scale");
-    return ScaleBy{reference_of(words[1]), factor_of(words[2]), selectors.target, selectors.scope};
+    return svg_editor::operation::Operation{svg_editor::operation::ScaleBy{
+        reference_of(words[1]), factor_of(words[2]), selectors.target, selectors.scope}};
 }
 
 }  // namespace

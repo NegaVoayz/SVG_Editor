@@ -4,9 +4,9 @@ namespace {
 
 Request parse_tree(const Words& words) {
     expect_between(words.size(), 1, 2, "tree takes an optional '<id>'");
-    ShowTree intent;
+    svg_editor::operation::ShowTree intent;
     if (words.size() == 2) intent.node = reference_of(words[1]);
-    return intent;
+    return svg_editor::operation::Operation{intent};
 }
 
 }  // namespace

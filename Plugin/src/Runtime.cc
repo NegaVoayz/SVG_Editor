@@ -1,6 +1,7 @@
 #include "PluginRuntime.hh"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <exception>
@@ -9,9 +10,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-
-#include "Document.hh"
-#include "Planner.hh"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -23,25 +21,25 @@ namespace {
 
 class Session final : public PluginSession {
 public:
-    Session(Document& document, Planner& planner) : document_(document), planner_(planner) {}
+    explicit Session(interpreter::Interpreter& interpreter) : interpreter_(interpreter) {}
 
-    bool has_document() const override { return document_.has_document(); }
-    Id root() const override { return document_.root(); }
-    std::optional<Node> node(Id id) const override { return document_.node(id); }
-    bool has_node(Id id) const override { return document_.has_node(id); }
-    std::vector<Id> children(Id parent) const override { return document_.children(parent); }
-    std::optional<Id> parent(Id node) const override { return document_.parent(node); }
-    std::optional<Id> find(std::string_view svg_id) const override { return document_.find(svg_id); }
-    Transform transform(Id node) const override { return document_.transform(node); }
-    std::size_t element_count() const override { return document_.element_count(); }
-    Outcome dispatch(const Intent& intent) override { return planner_.dispatch(intent); }
-    Outcome apply(std::span<const TreeChangeIntent> intents, std::string summary) override {
-        return planner_.dispatch_batch(intents, std::move(summary));
+    bool has_document() const override {
+        const ir::TreeView tree = interpreter_.tree();
+        return !tree.rows.empty();
+    }
+    ir::TreeView tree() override { return interpreter_.tree(); }
+    std::optional<ir::Entity> entity(std::string_view id) override {
+        return interpreter_.entity(id);
+    }
+    std::optional<ir::Entity> parent(std::string_view id) override {
+        return interpreter_.parent(id);
+    }
+    ir::Result submit(const operation::Operation& operation) override {
+        return interpreter_.dispatch(operation);
     }
 
 private:
-    Document& document_;
-    Planner& planner_;
+    interpreter::Interpreter& interpreter_;
 };
 
 std::string lowercase(std::string value) {
@@ -49,6 +47,28 @@ std::string lowercase(std::string value) {
         character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
     }
     return value;
+}
+
+bool valid_plugin_id(std::string_view id) {
+    if (id.empty() || id.find('.') == std::string_view::npos) return false;
+    return std::all_of(id.begin(), id.end(), [](char character) {
+        return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '.' ||
+               character == '-' || character == '_';
+    });
+}
+
+std::vector<std::string_view> words_of(std::string_view phrase) {
+    std::vector<std::string_view> words;
+    std::size_t begin = 0;
+    while (begin < phrase.size()) {
+        const std::size_t end = phrase.find(' ', begin);
+        words.push_back(phrase.substr(begin, end == std::string_view::npos
+                                                 ? std::string_view::npos
+                                                 : end - begin));
+        if (end == std::string_view::npos) break;
+        begin = end + 1;
+    }
+    return words;
 }
 
 std::string line(const CommandRegistration& command) {
@@ -75,10 +95,9 @@ Function function_pointer(HMODULE module, std::string_view name) {
 
 }  // namespace
 
-PluginRuntime::PluginRuntime(Document& document, Planner& planner,
-                             interpreter::Interpreter& interpreter,
+PluginRuntime::PluginRuntime(interpreter::Interpreter& interpreter,
                              std::span<const std::string_view> reserved_names)
-    : document_(document), planner_(planner), interpreter_(interpreter) {
+    : interpreter_(interpreter) {
     reserved_names_.reserve(reserved_names.size());
     for (const std::string_view name : reserved_names) reserved_names_.emplace_back(name);
 }
@@ -98,6 +117,16 @@ PluginRuntime::~PluginRuntime() {
 bool PluginRuntime::reserved(std::string_view name) const {
     return std::find(reserved_names_.begin(), reserved_names_.end(), name) != reserved_names_.end();
 }
+
+namespace {
+
+bool reserved_create_kind(std::string_view kind) {
+    constexpr std::array<std::string_view, 7> kinds{
+        "rect", "circle", "ellipse", "line", "polygon", "text", "g"};
+    return std::find(kinds.begin(), kinds.end(), kind) != kinds.end();
+}
+
+}  // namespace
 
 void PluginRuntime::merge(CommandSet& staged, const std::filesystem::path& path) {
     for (const std::string& warning : staged.warnings()) {
@@ -182,23 +211,75 @@ void PluginRuntime::load(const std::filesystem::path& directory) {
         CommandSet staged;
         interpreter::DataPluginSet staged_data;
         interpreter::OperationPluginSet staged_operations;
+        bool registration_failed = false;
+        std::string registration_error;
         try {
             if (register_commands != nullptr) register_commands(staged);
             if (register_data != nullptr) register_data(staged_data);
             if (register_operations != nullptr) register_operations(staged_operations);
         } catch (const std::exception& failure) {
-            warnings_.push_back(path.filename().string() + ": registration failed: " + failure.what());
+            registration_failed = true;
+            registration_error = failure.what();
+        } catch (...) {
+            registration_failed = true;
+            registration_error = "unknown exception";
+        }
+        if (registration_failed) {
+            warnings_.push_back(path.filename().string() + ": registration failed: " +
+                                registration_error);
             FreeLibrary(module);
             continue;
-        } catch (...) {
-            warnings_.push_back(path.filename().string() + ": registration failed");
+        }
+
+        bool invalid_registration = false;
+        for (const std::string& warning : staged_data.warnings()) {
+            warnings_.push_back(path.filename().string() + ": " + warning);
+            invalid_registration = true;
+        }
+        for (const interpreter::DataRegistration& registration : staged_data.registrations()) {
+            if (!valid_plugin_id(registration.plugin_id)) {
+                warnings_.push_back(path.filename().string() + ": invalid data plugin id '" +
+                                    registration.plugin_id + "'");
+                invalid_registration = true;
+            }
+        }
+        for (const std::string& warning : staged_operations.warnings()) {
+            warnings_.push_back(path.filename().string() + ": " + warning);
+            invalid_registration = true;
+        }
+        for (const interpreter::OperationRegistration& registration :
+             staged_operations.registrations()) {
+            if (!valid_plugin_id(registration.plugin_id)) {
+                warnings_.push_back(path.filename().string() +
+                                    ": invalid operation plugin id '" +
+                                    registration.plugin_id + "'");
+                invalid_registration = true;
+            }
+            if (!registration.extension) continue;
+            const std::vector<std::string_view> phrase = words_of(registration.extension->phrase);
+            if (phrase.empty() || !valid_plugin_id(registration.type_id) ||
+                (phrase.front() != "create" && reserved(phrase.front())) ||
+                (phrase.front() == "create" && phrase.size() < 2) ||
+                (phrase.front() == "create" && phrase.size() >= 2 &&
+                 reserved_create_kind(phrase[1]))) {
+                warnings_.push_back(path.filename().string() +
+                                    ": cannot replace reserved operation phrase '" +
+                                    registration.extension->phrase + "'");
+                invalid_registration = true;
+            }
+        }
+        if (invalid_registration) {
             FreeLibrary(module);
             continue;
         }
 
         merge(staged, path);
+        const std::size_t interpreter_warnings = interpreter_.warnings().size();
         interpreter_.merge(staged_data, path.filename().string());
         interpreter_.merge(staged_operations, path.filename().string());
+        const std::vector<std::string>& merged_warnings = interpreter_.warnings();
+        warnings_.insert(warnings_.end(), merged_warnings.begin() + interpreter_warnings,
+                         merged_warnings.end());
         modules_.push_back(NativeModule{module});
     }
 #else
@@ -207,8 +288,6 @@ void PluginRuntime::load(const std::filesystem::path& directory) {
 }
 
 bool PluginRuntime::has_command(std::string_view name) const { return commands_.find(name) != nullptr; }
-
-bool PluginRuntime::has_create_box() const { return interpreter_.has_create_box(); }
 
 std::string PluginRuntime::help() const {
     if (commands_.commands().empty()) return {};
@@ -220,26 +299,28 @@ std::string PluginRuntime::help() const {
     return text;
 }
 
-Outcome PluginRuntime::invoke(ParsedCommandView command) {
+ir::Result PluginRuntime::invoke(ParsedCommandView command) {
     const CommandRegistration* registration = commands_.find(command.name());
     if (registration == nullptr) {
-        return refused(Kind::Unknown,
-                       fault::PluginError{"", "unknown plugin command: " + std::string{command.name()}});
+        return ir::Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{"", "unknown-command",
+                        "unknown plugin command: " + std::string{command.name()}}};
     }
 
-    Session session{document_, planner_};
+    Session session{interpreter_};
     try {
         return registration->execute(command, session);
     } catch (const std::exception& failure) {
-        return refused(Kind::Unknown,
-                       fault::PluginError{registration->name, std::string{"command failed: "} + failure.what()});
+        return ir::Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{registration->name, "exception",
+                        std::string{"command failed: "} + failure.what()}};
     } catch (...) {
-        return refused(Kind::Unknown, fault::PluginError{registration->name, "command failed"});
+        return ir::Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{registration->name, "exception", "command failed"}};
     }
-}
-
-interpreter::Result PluginRuntime::invoke(const operation::CreateBox& box) {
-    return interpreter_.dispatch(operation::Operation{box});
 }
 
 std::filesystem::path PluginRuntime::executable_plugins_directory() {

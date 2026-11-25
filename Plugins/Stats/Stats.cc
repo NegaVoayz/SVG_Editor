@@ -1,18 +1,14 @@
 #include <array>
 #include <cstddef>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <variant>
-#include <vector>
 
-#include "ElementName.hh"
-#include "Outcome.hh"
 #include "Plugin.hh"
 
 namespace {
 
+using namespace svg_editor;
 using namespace svg_editor::plugin;
 
 struct KindCount {
@@ -34,25 +30,17 @@ std::string stats_text(PluginSession& session) {
     std::size_t total = 0;
     std::size_t containers = 0;
 
-    std::vector<Id> pending;
-    for (const Id child : session.children(session.root())) pending.push_back(child);
-    while (!pending.empty()) {
-        const Id current = pending.back();
-        pending.pop_back();
-        const std::optional<Node> payload = session.node(current);
-        if (!payload || std::holds_alternative<PlainText>(*payload)) continue;
-
-        const SVGNode& element = std::get<SVGNode>(*payload);
-        for (const Id child : session.children(current)) pending.push_back(child);
-
-        if (std::holds_alternative<Container>(element.data)) {
+    const ir::TreeView tree = session.tree();
+    for (const ir::TreeRow& row : tree.rows) {
+        if (row.depth == 0) continue;
+        if (row.entity.display_name == "g" || row.entity.display_name == "defs" ||
+            row.entity.display_name == "symbol" || row.entity.display_name == "switch" ||
+            row.entity.display_name == "svg") {
             ++containers;
             continue;
         }
-
-        const std::string_view name = element_name(element);
         for (KindCount& kind : kinds) {
-            if (kind.name == name) {
+            if (kind.name == row.entity.display_name) {
                 ++kind.count;
                 ++total;
                 break;
@@ -69,20 +57,26 @@ std::string stats_text(PluginSession& session) {
         text += std::to_string(kind.count);
     }
     if (!text.empty()) text += "  ";
-    text += "(total ";
-    text += std::to_string(total);
-    text += ", containers ";
-    text += std::to_string(containers);
-    text += ")";
+    text += "(total " + std::to_string(total) + ", containers " +
+            std::to_string(containers) + ")";
     return text;
 }
 
-Outcome stats(ParsedCommandView command, PluginSession& session) {
+ir::Result stats(ParsedCommandView command, PluginSession& session) {
     if (!command.arguments().empty()) {
-        return refused(Kind::View, fault::PluginError{"stats", "stats takes no operands"});
+        return ir::Result{
+            ir::ResultKind::View,
+            ir::Failure{"stats", "usage", "stats takes no operands"}};
     }
-    if (!session.has_document()) return no_document(Kind::View);
-    return viewed(Kind::View, View{PluginText{stats_text(session)}});
+    if (!session.has_document()) {
+        return ir::Result{
+            ir::ResultKind::View,
+            ir::Failure{"", "no-document",
+                        "no document. use 'init' or 'read' first"}};
+    }
+    return ir::Result{
+        ir::ResultKind::View,
+        ir::View{ir::TextValue{stats_text(session)}}};
 }
 
 }  // namespace
@@ -91,8 +85,9 @@ SVG_EDITOR_PLUGIN_EXPORT std::uint32_t svg_editor_plugin_abi_version() {
     return svg_editor::plugin::abi_version;
 }
 
-SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_commands(svg_editor::plugin::CommandSet& commands) {
-    if (!commands.add("stats", "count elements by kind", svg_editor::plugin::EffectHint::Reads, &stats)) {
+SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_commands(
+    svg_editor::plugin::CommandSet& commands) {
+    if (!commands.add("stats", "count elements by kind", EffectHint::Reads, &stats)) {
         throw std::runtime_error("could not register stats");
     }
 }

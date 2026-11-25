@@ -1,75 +1,85 @@
+#include <cstdint>
+#include <expected>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
-#include "Intent.hh"
-#include "Outcome.hh"
 #include "Plugin.hh"
 
 namespace {
 
-using namespace svg_editor::plugin;
+using namespace svg_editor;
 
-#if !FIXTURE_SECOND
-LengthPercentage units(float value) {
-    return Length{value, Length::Unit::UserUnit};
-}
-#endif
-
-Outcome first(ParsedCommandView, PluginSession&) {
+#if FIXTURE_COMMANDS
+ir::Result first(plugin::ParsedCommandView, plugin::PluginSession&) {
 #if FIXTURE_SECOND
-    return viewed(Kind::View, View{PluginText{"second"}});
+    return ir::Result{ir::ResultKind::View, ir::View{ir::TextValue{"second"}}};
 #else
-    return viewed(Kind::View, View{PluginText{"first"}});
+    return ir::Result{ir::ResultKind::View, ir::View{ir::TextValue{"first"}}};
 #endif
 }
 
-Outcome echo(ParsedCommandView command, PluginSession&) {
+ir::Result echo(plugin::ParsedCommandView command, plugin::PluginSession&) {
     std::string text;
     for (const std::string& word : command.words) {
         if (!text.empty()) text += '|';
         text += word;
     }
-    return viewed(Kind::View, View{PluginText{std::move(text)}});
+    return ir::Result{ir::ResultKind::View, ir::View{ir::TextValue{std::move(text)}}};
 }
 
 #if !FIXTURE_SECOND
-std::vector<TreeChangeIntent> bundle(std::string prefix) {
-    return {
-        Create{CreateGroup{prefix, RootRef{}, false}},
-        Create{CreateRect{
-            prefix + "-rect", units(0), units(0), units(10), units(10), std::nullopt,
-            SvgIdRef{prefix}, true}},
-        Create{CreateText{prefix + "-text", units(1), units(2), "child", SvgIdRef{prefix}, true}},
-    };
+ir::Result make(plugin::ParsedCommandView, plugin::PluginSession& session) {
+    return session.submit(operation::Operation{
+        operation::Create{operation::CreateGroup{"fixture-created"}}});
 }
 
-Outcome make_bundle(ParsedCommandView, PluginSession& session) {
-    std::vector<TreeChangeIntent> intents = bundle("fixture-bundle");
-    return session.apply(intents, "fixture created a bundle");
+ir::Result explode(plugin::ParsedCommandView, plugin::PluginSession&) {
+    throw std::runtime_error("fixture exploded");
+}
+#endif
+#endif
+
+#if FIXTURE_DATA
+std::optional<interpreter::ProjectedEntity> project(
+    Id, interpreter::BackendSession&) {
+    return std::nullopt;
+}
+#endif
+
+#if FIXTURE_OPERATIONS
+std::expected<operation::ExtensionOperation, ir::Failure> parse_extension(
+    interpreter::ParsedOperationView operation) {
+    if (!operation.arguments.empty()) {
+        return std::unexpected(
+            ir::Failure{"fixture", "parse", "fixture operation takes no arguments"});
+    }
+    return operation::ExtensionOperation{
+        std::string{FIXTURE_TYPE}, std::string{operation.phrase}, {}};
 }
 
-Outcome make_liar(ParsedCommandView, PluginSession& session) {
-    std::vector<TreeChangeIntent> intents{
-        Create{CreateRect{
-            "liar-node", units(0), units(0), units(1), units(1), std::nullopt, RootRef{}, false}},
-    };
-    return session.apply(intents, "read-only hint changed the tree");
+interpreter::PluginResult translate_extension(
+    const operation::ExtensionOperation&, interpreter::BackendSession&) {
+    ir::Report report;
+    report.kind = ir::ResultKind::View;
+    report.operation = "fixture";
+    report.summary = "fixture operation";
+    return interpreter::PluginResult::reported(std::move(report));
 }
 
-Outcome failing_bundle(ParsedCommandView, PluginSession& session) {
-    std::vector<TreeChangeIntent> intents{
-        Create{CreateGroup{"failed-bundle", RootRef{}, false}},
-        Create{CreateRect{
-            "failed-bundle", units(0), units(0), units(1), units(1), std::nullopt, RootRef{}, false}},
-    };
-    return session.apply(intents, "must roll back");
+interpreter::PluginResult intercept(const Intent&, interpreter::BackendSession&, Id) {
+    return interpreter::PluginResult::pass();
 }
+#endif
 
-Outcome explode(ParsedCommandView, PluginSession&) { throw std::runtime_error("fixture exploded"); }
+#if FIXTURE_BAD_REGISTRATION
+std::optional<interpreter::ProjectedEntity> bad_project(
+    Id, interpreter::BackendSession&) {
+    return std::nullopt;
+}
 #endif
 
 }  // namespace
@@ -78,7 +88,9 @@ SVG_EDITOR_PLUGIN_EXPORT std::uint32_t svg_editor_plugin_abi_version() {
     return svg_editor::plugin::abi_version;
 }
 
-SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_commands(svg_editor::plugin::CommandSet& commands) {
+#if FIXTURE_COMMANDS
+SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_commands(
+    svg_editor::plugin::CommandSet& commands) {
     if (!commands.add("firstwin", "first registration wins",
                       svg_editor::plugin::EffectHint::Reads, &first)) {
         throw std::runtime_error("could not register firstwin");
@@ -88,22 +100,13 @@ SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_commands(svg_editor::plugin::C
         throw std::runtime_error("could not register echoargs");
     }
 #if !FIXTURE_SECOND
-    if (!commands.add("batchtree", "create an atomic bundle",
-                      svg_editor::plugin::EffectHint::MayChange, &make_bundle)) {
-        throw std::runtime_error("could not register batchtree");
-    }
-    if (!commands.add("badbatch", "fail and roll back",
-                      svg_editor::plugin::EffectHint::MayChange, &failing_bundle)) {
-        throw std::runtime_error("could not register badbatch");
+    if (!commands.add("make", "create through a frontend operation",
+                      svg_editor::plugin::EffectHint::MayChange, &make)) {
+        throw std::runtime_error("could not register make");
     }
     if (!commands.add("explode", "throw from the plugin",
                       svg_editor::plugin::EffectHint::Reads, &explode)) {
         throw std::runtime_error("could not register explode");
-    }
-    // This deliberately lies about its effect. Registration is only a hint.
-    if (!commands.add("liar", "read hint that changes",
-                      svg_editor::plugin::EffectHint::Reads, &make_liar)) {
-        throw std::runtime_error("could not register liar");
     }
     if (!commands.add("tree", "must be rejected as reserved",
                       svg_editor::plugin::EffectHint::Reads, &echo)) {
@@ -111,3 +114,46 @@ SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_commands(svg_editor::plugin::C
     }
 #endif
 }
+#endif
+
+#if FIXTURE_DATA
+SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_data(
+    svg_editor::interpreter::DataPluginSet& data) {
+    if (!data.add(interpreter::DataRegistration{
+            "fixture.test",
+            ir::TypeDescriptor{std::string{FIXTURE_TYPE}, "fixture", {}}, &project})) {
+        throw std::runtime_error("could not register fixture data");
+    }
+}
+#endif
+
+#if FIXTURE_OPERATIONS
+SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_operations(
+    svg_editor::interpreter::OperationPluginSet& operations) {
+    interpreter::OperationRegistration registration{
+        "fixture.test",
+        std::string{FIXTURE_TYPE},
+        interpreter::ExtensionDeclaration{"fixture create", "run the fixture operation",
+                                          &parse_extension,
+                                          &translate_extension},
+        &intercept,
+    };
+    if (!operations.add(std::move(registration))) {
+        throw std::runtime_error("could not register fixture operations");
+    }
+}
+#endif
+
+#if FIXTURE_BAD_REGISTRATION
+SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_data(
+    svg_editor::interpreter::DataPluginSet& data) {
+    interpreter::DataRegistration registration{
+        "bad", ir::TypeDescriptor{"bad.type", "bad",
+                                  {{"same", ir::ValueKind::Text},
+                                   {"same", ir::ValueKind::Text}}},
+        &bad_project};
+    if (!data.add(std::move(registration))) {
+        throw std::runtime_error("invalid fixture schema");
+    }
+}
+#endif

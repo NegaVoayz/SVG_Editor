@@ -4,7 +4,8 @@ namespace {
 
 Request parse_show(const Words& words) {
     expect(words.size(), 2, "show takes '<id>'");
-    return Show{reference_of(words[1])};
+    return svg_editor::operation::Operation{
+        svg_editor::operation::Show{reference_of(words[1])}};
 }
 
 }  // namespace

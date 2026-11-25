@@ -47,8 +47,6 @@ target_link_libraries(Ui
         SvgEditor::Ir
         SvgEditor::Operation
         SvgEditor::Interpreter
-        SvgEditor::Protocol   # the vocabulary it produces
-        SvgEditor::Model      # the values that vocabulary is made of
     PRIVATE
         SvgEditor::Warnings)
 

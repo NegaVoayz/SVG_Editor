@@ -14,6 +14,49 @@
 
 namespace {
 
+namespace op = svg_editor::operation;
+
+using Intent = op::Operation;
+using Create = op::Create;
+using Set = op::SetProperty;
+using CreateRect = op::CreateRect;
+using CreateCircle = op::CreateCircle;
+using CreateEllipse = op::CreateEllipse;
+using CreateLine = op::CreateLine;
+using CreatePolygon = op::CreatePolygon;
+using CreateText = op::CreateText;
+using CreateGroup = op::CreateGroup;
+using Delete = op::Delete;
+using Move = op::Move;
+using ScaleBy = op::ScaleBy;
+using Group = op::Group;
+using Ungroup = op::Ungroup;
+using AddTo = op::AddTo;
+using Front = op::Front;
+using Back = op::Back;
+using SetX = op::SetX;
+using SetR = op::SetR;
+using SetPoints = op::SetPoints;
+using SetOpacity = op::SetOpacity;
+using SetClass = op::SetClass;
+using SetText = op::SetText;
+using SetContent = op::SetContent;
+using SetTransform = op::SetTransform;
+using SetFill = op::SetFill;
+using Show = op::Show;
+using ShowTree = op::ShowTree;
+using ShowHistory = op::ShowHistory;
+using Undo = op::Undo;
+using Redo = op::Redo;
+using Checkout = op::Checkout;
+using SetCanvas = op::SetCanvas;
+using Init = op::Init;
+using Zoom = op::Zoom;
+using Read = op::Read;
+using Save = op::Save;
+using EditTarget = op::EditTarget;
+using EditScope = op::EditScope;
+
 int failures = 0;
 const CoreCommandRegistry command_registry = make_core_command_registry();
 
@@ -31,45 +74,34 @@ void check(bool condition, const char* expression, int line) {
     ++failures;
 }
 
-// One line is an instruction, the front end's own help, or the reason it is neither, so
-// reading one goes through two variants; a create adds a third, because its element kind is
-// a variant of its own. These few keep the checks readable either way.
 template<typename T>
 bool holds(const Request& line) {
-    if constexpr (std::is_same_v<T, svg_editor::operation::CreateBox>) {
-        return std::holds_alternative<T>(line);
+    if (!std::holds_alternative<Intent>(line)) return false;
+    const Intent& intent = std::get<Intent>(line);
+    if constexpr (std::is_constructible_v<Create, T>) {
+        return std::holds_alternative<Create>(intent) &&
+               std::holds_alternative<T>(std::get<Create>(intent));
+    } else if constexpr (std::is_constructible_v<Set, T>) {
+        return std::holds_alternative<Set>(intent) &&
+               std::holds_alternative<T>(std::get<Set>(intent));
     } else {
-        if (!std::holds_alternative<Intent>(line)) return false;
-        const Intent& intent = std::get<Intent>(line);
-        if constexpr (std::is_constructible_v<Create, T>) {
-            return std::holds_alternative<Create>(intent) &&
-                   std::holds_alternative<T>(std::get<Create>(intent));
-        } else if constexpr (std::is_constructible_v<Set, T>) {
-            return std::holds_alternative<Set>(intent) &&
-                   std::holds_alternative<T>(std::get<Set>(intent));
-        } else {
-            return std::holds_alternative<T>(intent);
-        }
+        return std::holds_alternative<T>(intent);
     }
 }
 
 template<typename T>
 const T& as(const Request& line) {
-    if constexpr (std::is_same_v<T, svg_editor::operation::CreateBox>) {
-        return std::get<T>(line);
-    } else {
-        const Intent& intent = std::get<Intent>(line);
-        if constexpr (std::is_constructible_v<Create, T>) return std::get<T>(std::get<Create>(intent));
-        else if constexpr (std::is_constructible_v<Set, T>) return std::get<T>(std::get<Set>(intent));
-        else return std::get<T>(intent);
-    }
+    const Intent& intent = std::get<Intent>(line);
+    if constexpr (std::is_constructible_v<Create, T>) return std::get<T>(std::get<Create>(intent));
+    else if constexpr (std::is_constructible_v<Set, T>) return std::get<T>(std::get<Set>(intent));
+    else return std::get<T>(intent);
 }
 
 bool refuses(const Request& line) { return std::holds_alternative<ParseError>(line); }
 
 const std::string& complaint(const Request& line) { return std::get<ParseError>(line).message; }
 
-std::string name_in(const NodeRef& reference) { return std::get<SvgIdRef>(reference).name; }
+std::string name_in(const op::EntityRef& reference) { return reference.id; }
 
 // The table is the vocabulary and the help is its prose, so this is the one pair that can
 // still drift: a verb the front end accepts and the help does not name is a failure. The
@@ -110,7 +142,7 @@ int main() {
         CHECK(intent.fill.has_value());
         CHECK(std::holds_alternative<Color::RGB>(intent.fill->specific));
         CHECK(std::get<Color::RGB>(intent.fill->specific).r == 255);
-        CHECK(std::holds_alternative<RootRef>(intent.parent));
+        CHECK(intent.parent.is_root());
         CHECK(!intent.parent_named);
     }
 
@@ -124,7 +156,7 @@ int main() {
     CHECK(holds<CreateRect>(placed));
     if (holds<CreateRect>(placed)) {
         CHECK(!as<CreateRect>(placed).fill.has_value());
-        CHECK(std::holds_alternative<SvgIdRef>(as<CreateRect>(placed).parent));
+        CHECK(!as<CreateRect>(placed).parent.is_root());
         CHECK(as<CreateRect>(placed).parent_named);
         CHECK(name_in(as<CreateRect>(placed).parent) == "layer");
     }
@@ -216,37 +248,26 @@ int main() {
     CHECK(holds<CreateGroup>(group));
     if (holds<CreateGroup>(group)) CHECK(as<CreateGroup>(group).id == "layer");
 
-    const Request box = parse("create box status 10 20 120 40 \"Ready\" #00ff00 in layer");
-    CHECK(holds<svg_editor::operation::CreateBox>(box));
-    if (holds<svg_editor::operation::CreateBox>(box)) {
-        const svg_editor::operation::CreateBox& intent =
-            as<svg_editor::operation::CreateBox>(box);
-        CHECK(intent.id == "status");
-        CHECK(intent.label == "Ready");
-        CHECK(std::get<Length>(intent.width).value == 120.0F);
-        CHECK(intent.fill.has_value());
-        CHECK(name_in(intent.parent) == "layer");
-    }
-    CHECK(refuses(parse("create box status 10 20 120 40")));
+    CHECK(refuses(parse("create box status 10 20 120 40 \"Ready\"")));
 
     // a '#' word is an SVG id here, not the hive's internal handle
     const Request hash_id = parse("delete #3");
     CHECK(holds<Delete>(hash_id));
     if (holds<Delete>(hash_id)) {
-        CHECK(std::holds_alternative<SvgIdRef>(as<Delete>(hash_id).node));
-        CHECK(std::get<SvgIdRef>(as<Delete>(hash_id).node).name == "#3");
+        CHECK(!as<Delete>(hash_id).node.is_root());
+        CHECK(as<Delete>(hash_id).node.id == "#3");
     }
 
     const Request by_root = parse("delete /");
     CHECK(holds<Delete>(by_root));
-    if (holds<Delete>(by_root)) CHECK(std::holds_alternative<RootRef>(as<Delete>(by_root).node));
+    if (holds<Delete>(by_root)) CHECK(as<Delete>(by_root).node.is_root());
 
     const Request moved = parse("move layer 5px 50%");
     CHECK(holds<Move>(moved));
     if (holds<Move>(moved)) {
         const Move& intent = as<Move>(moved);
-        CHECK(std::holds_alternative<SvgIdRef>(intent.node));
-        CHECK(std::get<SvgIdRef>(intent.node).name == "layer");
+        CHECK(!intent.node.is_root());
+        CHECK(intent.node.id == "layer");
         CHECK(std::get<Length>(intent.dx).unit == Length::Unit::Px);
         CHECK(std::get<Percentage>(intent.dy).value == 50.0F);
         CHECK(intent.target == EditTarget::Default);
@@ -403,7 +424,7 @@ int main() {
     // `canvas` with nothing is the canvas read, which is the root's own size
     const Request shown_canvas = parse("canvas");
     CHECK(holds<Show>(shown_canvas));
-    if (holds<Show>(shown_canvas)) CHECK(std::holds_alternative<RootRef>(as<Show>(shown_canvas).node));
+    if (holds<Show>(shown_canvas)) CHECK(as<Show>(shown_canvas).node.is_root());
 
     const Request resized = parse("canvas 1024 768");
     CHECK(holds<SetCanvas>(resized));
@@ -539,8 +560,8 @@ int main() {
     const Request hash_letters = parse("delete #abc");
     CHECK(holds<Delete>(hash_letters));
     if (holds<Delete>(hash_letters)) {
-        CHECK(std::holds_alternative<SvgIdRef>(as<Delete>(hash_letters).node));
-        CHECK(std::get<SvgIdRef>(as<Delete>(hash_letters).node).name == "#abc");
+        CHECK(!as<Delete>(hash_letters).node.is_root());
+        CHECK(as<Delete>(hash_letters).node.id == "#abc");
     }
 
     // The CLI tokenizes once before checking the plugin registry. Quoted words and a

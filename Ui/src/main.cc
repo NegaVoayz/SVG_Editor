@@ -3,10 +3,13 @@
 // the `svg> ` prompt, asks the parser for one structured instruction, hands that to the
 // Planner and prints what comes back.
 #include <cstddef>
+#include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -14,13 +17,11 @@
 #include "Command.hh"
 #include "Document.hh"
 #include "Editor.hh"
-#include "Exhaustive.hh"
 #include "FileSystem.hh"
 #include "IntentParser.hh"
 #include "Interpreter.hh"
 #include "Planner.hh"
 #include "PluginRuntime.hh"
-#include "Protocol.hh"
 #include "Rendering.hh"
 
 #ifndef SVG_EDITOR_VERSION
@@ -56,6 +57,7 @@ struct RunInstruction {
     // this layer knows the syntax of, and no other layer has to.
     InstructionResult operator()(const Help&) const {
         std::cout << usage(commands);
+        std::cout << interpreter.help();
         std::cout << plugins.help();
         return {true, false};
     }
@@ -64,10 +66,10 @@ struct RunInstruction {
 
     InstructionResult operator()(const Comment&) const { return {true, false}; }
 
-    InstructionResult operator()(const Intent& intent) const {
+    InstructionResult operator()(const svg_editor::operation::Operation& operation) const {
         try {
             const svg_editor::interpreter::Result outcome =
-                interpreter.dispatch(svg_editor::operation::Operation{intent});
+                interpreter.dispatch(operation);
             // The renderer owns both directions of the boundary's wording: a view is the
             // drawing itself, an event is a sentence about what changed, and a refusal is
             // the sentence that explains why nothing did.
@@ -81,16 +83,10 @@ struct RunInstruction {
         }
     }
 
-    InstructionResult operator()(const svg_editor::operation::CreateBox& intent) const {
-        const svg_editor::interpreter::Result outcome =
-            interpreter.dispatch(svg_editor::operation::Operation{intent});
-        std::cout << render(outcome) << "\n";
-        return {outcome.ok(), false};
-    }
-
     template <class T>
     InstructionResult operator()(const T&) const {
-        static_assert(always_false<T>, "no front-end handler for this request alternative");
+        static_assert(!std::is_same_v<T, T>,
+                      "no front-end handler for this request alternative");
         return {false, false};
     }
 };
@@ -104,10 +100,22 @@ InstructionResult run_instruction(svg_editor::interpreter::Interpreter& interpre
     const std::vector<std::string> words = tokenize(instruction);
     if (words.empty()) return {true, false};
 
+    // A registered plugin operation phrase is checked before the core grammar. Exact
+    // multi-word phrases such as `create box` therefore extend `create` without replacing
+    // the reserved `create` verb itself.
+    if (const auto parsed = interpreter.parse_operation(words)) {
+        if (!*parsed) {
+            std::cout << render(parsed->error()) << "\n";
+            return {false, false};
+        }
+        return std::visit(RunInstruction{interpreter, plugins, commands}, Request{**parsed});
+    }
+
     // Basic commands always win. A plugin is consulted only when its name is not one of
     // the compile-time verbs.
     if (commands.find(words.front()) == nullptr && plugins.has_command(words.front())) {
-        const Outcome outcome = plugins.invoke(svg_editor::plugin::ParsedCommandView{words});
+        const svg_editor::ir::Result outcome =
+            plugins.invoke(svg_editor::plugin::ParsedCommandView{words});
         std::cout << render(outcome) << "\n";
         return {outcome.ok(), false};
     }
@@ -149,8 +157,11 @@ int main(int argc, char** argv) {
     std::vector<std::string_view> built_in_names;
     built_in_names.reserve(commands.commands().size());
     for (const CoreCommand& command : commands.commands()) built_in_names.push_back(command.name);
-    svg_editor::plugin::PluginRuntime plugins{document, planner, interpreter, built_in_names};
-    plugins.load(svg_editor::plugin::PluginRuntime::executable_plugins_directory());
+    svg_editor::plugin::PluginRuntime plugins{interpreter, built_in_names};
+    const char* plugins_override = std::getenv("SVG_EDITOR_PLUGINS_DIR");
+    plugins.load(plugins_override != nullptr
+                     ? std::filesystem::path{plugins_override}
+                     : svg_editor::plugin::PluginRuntime::executable_plugins_directory());
     for (const std::string& warning : plugins.warnings()) {
         std::cerr << "warning: " << warning << "\n";
     }

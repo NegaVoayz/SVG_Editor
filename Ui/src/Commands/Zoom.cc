@@ -6,7 +6,8 @@ Request parse_zoom(const Words& words) {
     expect(words.size(), 2, "zoom takes '<factor>'");
     const float factor = factor_of(words[1]);
     if (factor <= 0.0F) throw ParseFailed{"zoom factor must be greater than zero"};
-    return Zoom{factor};
+    return svg_editor::operation::Operation{
+        svg_editor::operation::Zoom{factor}};
 }
 
 }  // namespace

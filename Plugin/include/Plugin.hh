@@ -1,26 +1,22 @@
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
-#include "Intent.hh"
 #include "InterpreterApi.hh"
+#include "Ir.hh"
 #include "Operation.hh"
-#include "Outcome.hh"
-#include "SVGNode.hh"
 
 // The public boundary between the editor and a command DLL. Plugins are built with the
 // host's C++23 toolchain; the ABI version makes a stale protocol header fail before the
 // host calls into a layout it does not understand.
 namespace svg_editor::plugin {
 
-inline constexpr std::uint32_t abi_version = 2;
+inline constexpr std::uint32_t abi_version = 3;
 inline constexpr std::string_view abi_version_symbol = "svg_editor_plugin_abi_version";
 inline constexpr std::string_view register_symbol = "svg_editor_register_commands";
 inline constexpr std::string_view register_data_symbol = "svg_editor_register_data";
@@ -46,29 +42,22 @@ struct ParsedCommandView {
     }
 };
 
-// The host owns this object and destroys it only after the plugin call returns. Read
-// methods see the current document; dispatch() answers one complete built-in-style
-// Intent; apply() publishes a sequence of tree edits as one MVCC commit and one history
-// entry.
+// The host owns this object and destroys it only after the plugin call returns. Commands
+// read projected frontend entities and submit frontend operations; no backend handle,
+// Intent or storage payload crosses this interface.
 class PluginSession {
 public:
     virtual ~PluginSession() = default;
 
     [[nodiscard]] virtual bool has_document() const = 0;
-    [[nodiscard]] virtual Id root() const = 0;
-    [[nodiscard]] virtual std::optional<Node> node(Id id) const = 0;
-    [[nodiscard]] virtual bool has_node(Id id) const = 0;
-    [[nodiscard]] virtual std::vector<Id> children(Id parent) const = 0;
-    [[nodiscard]] virtual std::optional<Id> parent(Id node) const = 0;
-    [[nodiscard]] virtual std::optional<Id> find(std::string_view svg_id) const = 0;
-    [[nodiscard]] virtual Transform transform(Id node) const = 0;
-    [[nodiscard]] virtual std::size_t element_count() const = 0;
-
-    virtual Outcome dispatch(const Intent& intent) = 0;
-    virtual Outcome apply(std::span<const TreeChangeIntent> intents, std::string summary) = 0;
+    [[nodiscard]] virtual ir::TreeView tree() = 0;
+    [[nodiscard]] virtual std::optional<ir::Entity> entity(std::string_view id) = 0;
+    [[nodiscard]] virtual std::optional<ir::Entity> parent(std::string_view id) = 0;
+    [[nodiscard]] virtual ir::Result submit(
+        const operation::Operation& operation) = 0;
 };
 
-using CommandFunction = Outcome (*)(ParsedCommandView command, PluginSession& session);
+using CommandFunction = ir::Result (*)(ParsedCommandView command, PluginSession& session);
 
 struct CommandRegistration {
     std::string name;

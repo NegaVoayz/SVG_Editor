@@ -16,7 +16,7 @@ Request parse_checkout(const Words& words) {
     if (error != std::errc{} || end != word.data() + word.size() || commit == 0) {
         throw ParseFailed{"cannot read '" + word + "' as a commit id"};
     }
-    Checkout intent{commit, std::nullopt};
+    svg_editor::operation::Checkout intent{commit, std::nullopt};
     if (words.size() == 3) {
         std::size_t limit = 0;
         const std::string& count = words[2];
@@ -27,7 +27,7 @@ Request parse_checkout(const Words& words) {
         }
         intent.limit = limit;
     }
-    return intent;
+    return svg_editor::operation::Operation{intent};
 }
 
 }  // namespace

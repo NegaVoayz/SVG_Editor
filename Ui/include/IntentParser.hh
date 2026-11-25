@@ -6,7 +6,6 @@
 #include <string_view>
 #include <variant>
 
-#include "Intent.hh"
 #include "Operation.hh"
 
 class CoreCommandRegistry;
@@ -34,7 +33,7 @@ struct Comment {};
 // What one line asked for: an instruction for the pipeline, the front end's own help,
 // an exit, a comment, or the reason the line could not be read.
 using Request =
-    std::variant<Intent, svg_editor::operation::CreateBox, Help, Exit, Comment, ParseError>;
+    std::variant<svg_editor::operation::Operation, Help, Exit, Comment, ParseError>;
 
 // The instructions this front end understands, for a usage line and for the
 // complaint an unknown word gets.

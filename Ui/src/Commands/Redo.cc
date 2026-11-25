@@ -4,7 +4,7 @@ namespace {
 
 Request parse_redo(const Words& words) {
     expect(words.size(), 1, "redo takes no operand");
-    return Redo{};
+    return svg_editor::operation::Operation{svg_editor::operation::Redo{}};
 }
 
 }  // namespace

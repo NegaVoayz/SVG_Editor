@@ -13,6 +13,7 @@
 #include "Editor.hh"
 #include "FileSystem.hh"
 #include "IntentParser.hh"
+#include "Interpreter.hh"
 #include "Planner.hh"
 
 namespace {
@@ -40,7 +41,6 @@ constexpr Sample samples[] = {
     {"polygon", "p \"0,0 10,0 5,10\""},
     {"text", "t 0 0 \"hello\""},
     {"g", "g"},
-    {"box", "b 0 0 10 10 \"label\""},
 };
 
 std::optional<Sample> sample_for(std::string_view kind) {
@@ -57,7 +57,6 @@ std::optional<Sample> sample_for(std::string_view kind) {
 int main() {
     const CoreCommandRegistry command_registry = make_core_command_registry();
     for (const std::string_view kind : element_kind_names()) {
-        if (kind == "box") continue;
         const std::optional<Sample> sample = sample_for(kind);
         CHECK(sample.has_value());
         if (!sample) continue;
@@ -72,10 +71,12 @@ int main() {
 
         const std::string text = "create " + std::string{kind} + " " + std::string{sample->values};
         const Request request = parse(text, command_registry);
-        CHECK(std::holds_alternative<Intent>(request));
-        if (!std::holds_alternative<Intent>(request)) continue;
+        CHECK(std::holds_alternative<svg_editor::operation::Operation>(request));
+        if (!std::holds_alternative<svg_editor::operation::Operation>(request)) continue;
 
-        const Outcome outcome = planner.dispatch(std::get<Intent>(request));
+        svg_editor::interpreter::Interpreter interpreter{document, planner};
+        const svg_editor::interpreter::Result outcome =
+            interpreter.dispatch(std::get<svg_editor::operation::Operation>(request));
         CHECK(outcome.ok());
         CHECK(document.depth() == before_depth + 1);
         CHECK(document.position() == before_position + 1);

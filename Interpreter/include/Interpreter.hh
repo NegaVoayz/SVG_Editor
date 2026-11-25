@@ -1,30 +1,24 @@
 #pragma once
 
+#include <cstddef>
+#include <expected>
+#include <optional>
 #include <span>
 #include <string>
-#include <variant>
+#include <string_view>
 #include <vector>
 
 #include "InterpreterApi.hh"
-#include "Outcome.hh"
+#include "Ir.hh"
+#include "Operation.hh"
 #include "Planner.hh"
 
 class Document;
 
 namespace svg_editor::interpreter {
 
-using FrontendView =
-    std::variant<ir::TreeView, ir::NodeView, HistoryView, ZoomView, PluginText>;
-
-struct Result {
-    Kind kind = Kind::Unknown;
-    std::variant<FrontendView, Event, Refusal, ir::Report, ir::Failure> result;
-
-    [[nodiscard]] bool ok() const {
-        return !std::holds_alternative<Refusal>(result) &&
-               !std::holds_alternative<ir::Failure>(result);
-    }
-};
+using Result = ir::Result;
+using ResultKind = ir::ResultKind;
 
 class Interpreter {
 public:
@@ -36,9 +30,18 @@ public:
     void merge(DataPluginSet& staged, const std::string& source);
     void merge(OperationPluginSet& staged, const std::string& source);
 
-    [[nodiscard]] bool has_create_box() const;
+    // Returns no value when no registered exact phrase matches. A matching phrase always
+    // returns either the parsed frontend operation or a typed parse failure.
+    [[nodiscard]] std::optional<std::expected<operation::Operation, ir::Failure>>
+    parse_operation(std::span<const std::string> words);
+
+    [[nodiscard]] bool has_operation_phrase(std::string_view phrase) const;
+    [[nodiscard]] std::string help() const;
     [[nodiscard]] const std::vector<std::string>& warnings() const { return warnings_; }
     [[nodiscard]] bool has_type(std::string_view type_id) const;
+    [[nodiscard]] ir::TreeView tree() { return project_tree(); }
+    [[nodiscard]] std::optional<ir::Entity> entity(std::string_view id);
+    [[nodiscard]] std::optional<ir::Entity> parent(std::string_view id);
 
     Result dispatch(const operation::Operation& operation);
 
@@ -75,22 +78,37 @@ private:
         std::vector<Id> hidden;
     };
 
+    struct ExtensionBinding {
+        std::string phrase;
+        std::vector<std::string> words;
+        std::size_t registration_index = 0;
+    };
+
     Result dispatch_intent(const Intent& intent);
-    Result dispatch_create_box(const operation::CreateBox& intent);
+    Result dispatch_plugin_result(const PluginResult& result);
     Result from_backend(const Outcome& outcome);
+    std::optional<Intent> translate_operation(const operation::Operation& operation);
+    std::optional<NodeRef> backend_ref(const operation::EntityRef& reference);
+
     ProjectionIndex build_index();
     ir::Entity project_node(Id node);
     ir::Entity standard_projection(Id node);
+    std::optional<ir::Entity> entity_for(Id node);
     std::optional<ir::Entity> parent_entity(const ProjectionIndex& index, Id node);
-    ir::TreeView project_tree();
+    ir::TreeView project_tree(std::optional<Id> root = std::nullopt);
     ir::NodeView project_show(Id node);
-    std::optional<Id> visible_node(const ProjectionIndex& index, const NodeRef& reference);
+    std::optional<Id> visible_node(const ProjectionIndex& index,
+                                   const operation::EntityRef& reference);
+
+    ir::Report translate_event(const Event& event) const;
+    ir::HistoryView translate_history(const HistoryView& history) const;
+    ir::Failure translate_refusal(const Refusal& refusal, ResultKind kind) const;
 
     Document& document_;
     Planner& planner_;
     std::vector<DataRegistration> data_;
     std::vector<OperationRegistration> operations_;
-    CreateBoxFunction create_box_ = nullptr;
+    std::vector<ExtensionBinding> extensions_;
     std::vector<std::string> warnings_;
 };
 

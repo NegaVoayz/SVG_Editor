@@ -4,7 +4,8 @@ namespace {
 
 Request parse_delete(const Words& words) {
     expect(words.size(), 2, "delete takes '<id>'");
-    return Delete{reference_of(words[1])};
+    return svg_editor::operation::Operation{
+        svg_editor::operation::Delete{reference_of(words[1])}};
 }
 
 }  // namespace
