@@ -57,8 +57,8 @@ foreach(source IN LISTS filesystem_sources)
     endforeach()
 endforeach()
 
-# Box is the proof that a frontend-only kind can live entirely in a plugin. A host source
-# naming its type id or create phrase would turn that plugin back into a core special case.
+# Frontend-only kinds must live entirely in their plugins. A host source naming their type
+# ids or create phrases would turn those plugins back into core special cases.
 set(host_sources "")
 foreach(module Editor FileSystem Interpreter Ir Operation Planner Plugin Ui)
     file(GLOB_RECURSE module_sources
@@ -75,12 +75,12 @@ foreach(source IN LISTS host_sources)
     file(STRINGS "${source}" lines)
     foreach(line IN LISTS lines)
         string(REGEX REPLACE "//.*$" "" code "${line}")
-        if(code MATCHES "svg-editor\\.box|create[ \t]+box|data-kind[^\n]*box")
+        if(code MATCHES "svg-editor\\.(box|match)|create[ \t]+(box|match)|data-kind[^\n]*(box|match)")
             message(FATAL_ERROR
-                "box behavior belongs to Plugins/Box and its integration tests: ${source}: ${line}")
+                "plugin-backed shape behavior belongs to its plugin and integration tests: ${source}: ${line}")
         endif()
     endforeach()
 endforeach()
 
 message(STATUS
-    "layering: MVCCHive belongs to Model, tinyxml2 to FileSystem, and box to its plugin")
+    "layering: MVCCHive belongs to Model, tinyxml2 to FileSystem, and virtual shapes to plugins")

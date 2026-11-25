@@ -50,6 +50,17 @@ target_link_libraries(interpreter_box_test PRIVATE
 add_dependencies(interpreter_box_test SvgEditorBoxPlugin)
 add_test(NAME interpreter_box COMMAND interpreter_box_test)
 
+add_executable(interpreter_match_test interpreter_match_test.cc)
+target_compile_definitions(interpreter_match_test PRIVATE
+    SVG_EDITOR_MATCH_PLUGIN_DIR="$<TARGET_FILE_DIR:SvgEditorMatchPlugin>"
+    SVG_EDITOR_MATCH_TEST_FILE="${CMAKE_CURRENT_BINARY_DIR}/interpreter_match.svg")
+target_link_libraries(interpreter_match_test PRIVATE
+    SvgEditor::Plugin
+    SvgEditor::Planner
+    SvgEditor::Warnings)
+add_dependencies(interpreter_match_test SvgEditorMatchPlugin)
+add_test(NAME interpreter_match COMMAND interpreter_match_test)
+
 # the rule the target graph no longer expresses: no module outside Model/ may use
 # MVCCHive, so the sources are read rather than the link lines
 add_test(NAME layering
@@ -435,6 +446,10 @@ add_test(NAME cli_box_help COMMAND $<TARGET_FILE:Cli> "help")
 set_tests_properties(cli_box_help PROPERTIES PASS_REGULAR_EXPRESSION
     "create box[ ]+create a box backed by a group, rect and text")
 
+add_test(NAME cli_match_help COMMAND $<TARGET_FILE:Cli> "help")
+set_tests_properties(cli_match_help PROPERTIES PASS_REGULAR_EXPRESSION
+    "create match[ ]+create a red-headed match with a yellow body")
+
 add_test(NAME cli_create_box_without_plugin
     COMMAND ${CMAKE_COMMAND} -E env
         "SVG_EDITOR_PLUGINS_DIR=${EMPTY_PLUGIN_DIR}"
@@ -443,6 +458,14 @@ add_test(NAME cli_create_box_without_plugin
 set_tests_properties(cli_create_box_without_plugin PROPERTIES PASS_REGULAR_EXPRESSION
     "error: unknown shape type: box")
 
+add_test(NAME cli_create_match_without_plugin
+    COMMAND ${CMAKE_COMMAND} -E env
+        "SVG_EDITOR_PLUGINS_DIR=${EMPTY_PLUGIN_DIR}"
+        $<TARGET_FILE:Cli>
+        "init; create match m 10 20")
+set_tests_properties(cli_create_match_without_plugin PROPERTIES PASS_REGULAR_EXPRESSION
+    "error: unknown shape type: match")
+
 add_test(NAME cli_marked_group_without_plugin
     COMMAND ${CMAKE_COMMAND} -E env
         "SVG_EDITOR_PLUGINS_DIR=${EMPTY_PLUGIN_DIR}"
@@ -450,6 +473,14 @@ add_test(NAME cli_marked_group_without_plugin
         "read ${CMAKE_SOURCE_DIR}/tests/fixtures/box-without-label.svg; tree")
 set_tests_properties(cli_marked_group_without_plugin PROPERTIES PASS_REGULAR_EXPRESSION
     "g#b.*data-kind=box")
+
+add_test(NAME cli_marked_match_without_plugin
+    COMMAND ${CMAKE_COMMAND} -E env
+        "SVG_EDITOR_PLUGINS_DIR=${EMPTY_PLUGIN_DIR}"
+        $<TARGET_FILE:Cli>
+        "read ${CMAKE_SOURCE_DIR}/tests/fixtures/match.svg; tree")
+set_tests_properties(cli_marked_match_without_plugin PROPERTIES PASS_REGULAR_EXPRESSION
+    "g#m.*data-kind=match")
 
 # Box is now the first interpreter plugin. The frontend sees one typed entity while the
 # saved document still contains the group and its derived children.
@@ -467,6 +498,24 @@ set_tests_properties(cli_box_missing_label PROPERTIES
     FAIL_REGULAR_EXPRESSION "unknown attribute")
 set_tests_properties(cli_create_box_roundtrip PROPERTIES PASS_REGULAR_EXPRESSION
     "saved to .*cli_box\\.svg \\(3 elements\\)\nread .*cli_box\\.svg \\(3 elements\\)\nbox#status updated: fill=blue\nerror: no such shape: status-rect")
+
+add_test(NAME cli_create_match
+    COMMAND $<TARGET_FILE:Cli>
+        "init; create match m 10 20; set m head-radius 2; set m body-length 5; show m; history")
+set_tests_properties(cli_create_match PROPERTIES PASS_REGULAR_EXPRESSION
+    "match#m created\nmatch#m updated: head-radius=2\nmatch#m updated: body-length=5\nmatch#m  parent=svg\n  head-radius=2\n  body-length=5\n  transform=translate\\(10 20\\)")
+
+add_test(NAME cli_match_fixture
+    COMMAND $<TARGET_FILE:Cli>
+        "read ${CMAKE_SOURCE_DIR}/tests/fixtures/match.svg; show m; show m-head; set m body-length 6")
+set_tests_properties(cli_match_fixture PROPERTIES PASS_REGULAR_EXPRESSION
+    "match#m  parent=svg\n  head-radius=2\n  body-length=4\nerror: no such shape: m-head\nmatch#m updated: body-length=6")
+
+add_test(NAME cli_match_roundtrip
+    COMMAND $<TARGET_FILE:Cli>
+        "init; create match m 10 20; set m head-radius 2; save ${CMAKE_CURRENT_BINARY_DIR}/cli_match.svg; read ${CMAKE_CURRENT_BINARY_DIR}/cli_match.svg; show m")
+set_tests_properties(cli_match_roundtrip PROPERTIES PASS_REGULAR_EXPRESSION
+    "saved to .*cli_match\\.svg \\(3 elements\\)\nread .*cli_match\\.svg \\(3 elements\\)\nmatch#m  parent=svg\n  head-radius=2\n  body-length=3")
 
 # The unit systems are never mixed: an inch does not add up with a centimetre, and the
 # answer says which of the two is which. WILL_FAIL cannot stand next to a pattern here -
