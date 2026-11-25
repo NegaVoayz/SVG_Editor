@@ -1,1 +1,6 @@
-# Interpreter integration is covered by the top-level pipeline and plugin tests.
+add_executable(interpreter_test interpreter_test.cc)
+target_link_libraries(interpreter_test PRIVATE
+    SvgEditor::Interpreter
+    SvgEditor::Planner
+    SvgEditor::Warnings)
+add_test(NAME interpreter COMMAND interpreter_test)

@@ -8,3 +8,7 @@ target_link_libraries(Ir
     INTERFACE
         SvgEditor::Model
         SvgEditor::Warnings)
+
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
