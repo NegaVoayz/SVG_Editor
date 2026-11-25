@@ -60,6 +60,12 @@ commit and one history entry. Plugins never receive the raw hive.
   plugins that used backend intents, handles, payloads, or outcomes are intentionally
   rejected until migrated.
 
+  The match plugin then added the first plugin-owned size properties. `set` retains typed
+  alternatives for core SVG attributes, while an unknown property becomes
+  `SetPluginProperty` and is parsed by the target type's operation plugin. Adding that
+  registration callback changed the layout of `OperationRegistration`, so the current
+  ABI moved to version `4`.
+
   The refactor followed the same review sequence as the earlier work: characterize the
   existing box path, split the frontend protocol, move box behavior to a plugin, add
   registration and projection tests, exercise the box through the complete core

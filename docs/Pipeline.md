@@ -34,7 +34,8 @@ properties, and values of the wrong kind.
 `Operation/` is the action protocol. It contains frontend `EntityRef`, core operations
 such as create, delete, move, scale, group, add-to, front, back, set, undo, redo,
 checkout, canvas, tree, show, history, zoom, read, and save, plus a generic
-`ExtensionOperation`.
+`ExtensionOperation`. A `set` whose attribute is outside the core table becomes
+`SetPluginProperty`; the target plugin owns the value syntax.
 
 The two protocols are separate CMake targets. `Operation` depends on `Ir`, not the
 reverse, because operations carry frontend entity identities and views/results use the
@@ -122,10 +123,12 @@ the only layer that turns IR into English.
 | `create text ...` | `CreateText` | Editor transaction |
 | `create g ...` | `CreateGroup` | Editor transaction |
 | `create box ...` | `ExtensionOperation` | box operation plugin |
+| `create match ...` | `ExtensionOperation` | match operation plugin |
 | `delete <id>` | `Delete` | Editor transaction |
 | `move <id> ...` | `Move` | Editor transaction |
 | `scale <id> ...` | `ScaleBy` | Editor transaction |
 | `set <id> <attribute> <value>` | typed `SetProperty` | Editor transaction |
+| plugin-owned `<attribute>` | `SetPluginProperty` | target operation plugin |
 | `group ...` | `Group` | Editor transaction |
 | `ungroup ...` | `Ungroup` | Editor transaction |
 | `addto ...` | `AddTo` | Editor transaction |
@@ -184,6 +187,29 @@ properties it has. A label edit returns a typed plugin failure, while a fill edi
 still update the available group and outline. Without the box plugin, `create box` is an
 unknown shape kind and a marked group is an ordinary visible `g`.
 
+## The match
+
+`Plugins/Match` projects this backend anchor as one `svg-editor.match` entity:
+
+```text
+g#m data-kind="match" transform="translate(10 20)"
+  circle#m-head  cx=0 cy=0 r=1 fill=red
+  rect#m-body    x=-0.5 y=-3 width=1 height=3 fill=yellow
+```
+
+`create match m 10 20` writes the group, marker, transform, circle, and rectangle in one
+commit. The two children are hidden from frontend tree, show, and target resolution. The
+visible entity has two plugin-owned size properties:
+
+- `head-radius`: red circle radius, default `1`;
+- `body-length`: yellow rectangle height, default `3`.
+
+`set m head-radius R` changes only the circle. `set m body-length L` changes both the
+rectangle height and its negative top edge so the bottom remains at the group anchor.
+Both must be greater than zero. Unknown properties, ungroup, and malformed sizes return
+typed plugin failures. Move, scale, delete, grouping, ordering, add-to, history, file,
+canvas, and zoom use the same generic operations as other virtual entities.
+
 ## Runtime commands
 
 A DLL may export command, data, and operation registrations independently. The loader
@@ -201,7 +227,7 @@ This is the supported plugin-facing API. Command plugins do not dispatch backend
 intents or construct backend transactions. Their requests re-enter the interpreter as
 frontend operations.
 
-The ABI is `3`. Plugins link `SvgEditor::PluginApi`, use the same toolchain as the host,
+The ABI is `4`. Plugins link `SvgEditor::PluginApi`, use the same toolchain as the host,
 and are loaded from the executable-adjacent `plugins` directory. Registration
 exceptions, bad ABI versions, malformed schemas, invalid ids, and reserved operation
 phrases reject the current module without unloading or corrupting earlier plugins.
@@ -210,7 +236,7 @@ See [Plugins.md](Plugins.md) for the full registration and projection API.
 
 ## Rendering
 
-IR rendering is generic. Ui does not know the box type or read backend DOM payloads. It
+IR rendering is generic. Ui does not know plugin-owned types or read backend DOM payloads. It
 renders:
 
 - tree rows from `ir::TreeView`;

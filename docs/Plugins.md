@@ -20,7 +20,7 @@ type; it keeps the original SVG nodes.
 
 ## ABI
 
-The current ABI version is `3`. Plugins must use the host's C++23 compiler, standard
+The current ABI version is `4`. Plugins must use the host's C++23 compiler, standard
 library, and process runtime. The ABI is versioned but is not stable across unrelated
 compilers.
 
@@ -93,7 +93,7 @@ never renders a backend node payload.
 ## Operation plugins
 
 An operation registration names a plugin, a frontend type id, an optional extension
-declaration, and an optional interceptor:
+declaration, an optional interceptor, and an optional plugin-property hook:
 
 ```C++
 struct OperationRegistration {
@@ -101,6 +101,7 @@ struct OperationRegistration {
     std::string type_id;
     std::optional<ExtensionDeclaration> extension;
     InterceptFunction intercept;
+    PropertyFunction set_property;
 };
 ```
 
@@ -126,6 +127,13 @@ interpreter reprojects the resulting document before the frontend sees the repor
 
 Frontend entity ids, not backend handles, are the protocol identity. Hidden projected
 children cannot be targeted directly, including descendants of hidden children.
+
+The core set parser owns the standard SVG attribute names. A name outside that table is
+carried as a frontend `SetPluginProperty`; after resolving the target entity, the
+interpreter calls that type's `set_property` hook. The plugin parses the value according
+to its schema and returns the same `PluginResult` dispositions as other operation
+callbacks. If no matching hook claims the property, the frontend gets a normal typed
+`unknown-attribute` failure.
 
 ## Command plugins
 
@@ -157,14 +165,14 @@ storage access.
 ## Discovery
 
 The CLI resolves plugins from the `plugins` directory beside `svg-editor.exe`. This can be
-overridden with `SVG_EDITOR_PLUGINS_DIR`, which is useful for testing a deployment where
-the box plugin is absent. A missing directory means no plugins.
+overridden with `SVG_EDITOR_PLUGINS_DIR`, which is useful for testing deployments where
+box or match is absent. A missing directory means no plugins.
 
 DLLs are loaded in case-insensitive filename order. Modules stay loaded until process
 shutdown; hot reload and explicit unload are not supported. Built-in command names win,
 and the first successful DLL registration wins among duplicate runtime registrations.
 
-The normal build places `stats.dll` and `box.dll` under:
+The normal build places `stats.dll`, `box.dll`, and `match.dll` under:
 
 ```text
 build/<preset>/Ui/plugins/
@@ -209,6 +217,34 @@ If the box plugin is absent, `create box` is an unknown create kind and a marked
 renders through the standard projector as an ordinary `g` with its `data-kind` property
 and visible children.
 
+## The match plugin
+
+`Plugins/Match` registers the frontend type `svg-editor.match`, the operation phrase
+`create match`, and a plugin-owned property hook. Its backend representation is:
+
+```text
+g#m data-kind="match"
+  circle#m-head  r=1 fill=red
+  rect#m-body    x=-0.5 y=-3 width=1 height=3 fill=yellow
+```
+
+The group carries the creation position as `translate(x y)`. The children stay in local
+coordinates, so the circle remains centered on the anchor and the body rectangle runs
+from the anchor upward by its length.
+
+`create match <id> <x> <y> [in <gid>]` writes the group marker, group transform, circle,
+and rectangle in one atomic commit. The projector exposes one `match` entity and hides
+the two owned children. Its exported size properties are:
+
+- `head-radius`: the red circle's radius;
+- `body-length`: the yellow rectangle's height.
+
+`set <id> head-radius <length>` updates the circle. `set <id> body-length <length>`
+updates the rectangle's height and its negative top offset together. Both values must be
+greater than zero; malformed or non-positive values return typed plugin failures without
+committing. Move, scale, add-to, order, delete, grouping, and ordinary views use the group
+anchor. `ungroup` is refused. SVG save/read reconstructs the same virtual match.
+
 ## Stats
 
 `stats` is a command-only plugin migrated to the IR session. It reads the frontend tree and
@@ -232,5 +268,7 @@ first-wins behavior; dynamic help; extension precedence; and IR command sessions
 `interpreter_box_test` covers one-commit creation, projection, hidden members, property
 mapping, move and scale, add-to and grouping, front and back, delete, typed refusals,
 undo/redo, save/read round trips, and a fresh interpreter reconstructing the same virtual
-entity. CLI tests cover loaded and absent plugin behavior. The `layering` check verifies
-that box-specific phrases and type ids exist only in the box plugin and its generic tests.
+entity. `interpreter_match_test` does the same for match geometry, fixed colors,
+`head-radius` and `body-length`, invalid sizes, and atomic derived-id collisions. CLI tests
+cover loaded and absent behavior for both plugins. The `layering` check verifies that
+plugin-specific phrases and type ids do not leak into host code.

@@ -9,10 +9,10 @@ and documentation checks. A change is complete only when all four agree.
 | --- | --- | --- |
 | Compile-time structure | every closed backend variant has a route or renderer; missing payload, attribute, or intent cases fail the build with `-Werror` or `/WX` | `static_assert` sites in Protocol, Model, Editor, FileSystem and Ui |
 | Unit tests | IR schema/value validation, operation parsing, generic IR rendering, value parsing, geometry, transforms, storage, history and SVG round trips | `ir`, `interpreter`, `rendering`, `svg_io`, `file_system` |
-| Integration tests | frontend operations reach the interpreter, plugins translate them, and backend edits preserve atomicity | `pipeline`, `create_atomicity`, `transaction_atomicity`, `plugin_batch`, `interpreter_box` |
+| Integration tests | frontend operations reach the interpreter, plugins translate them, and backend edits preserve atomicity | `pipeline`, `create_atomicity`, `transaction_atomicity`, `plugin_batch`, `interpreter_box`, `interpreter_match` |
 | Command/plugin tests | compiled core registration, DLL discovery, ABI checks, staged registration failure policy, duplicate precedence, IR command sessions and runtime failures | `core_commands`, `plugin_runtime` |
 | CLI tests | documented command chains, exact structured output, refusals, files and exit behavior | the `cli_*` registrations in CTest |
-| Architecture checks | MVCCHive stays in Model, tinyxml2 stays in FileSystem, and box-specific behavior stays in its plugin and generic tests | `layering` |
+| Architecture checks | MVCCHive stays in Model, tinyxml2 stays in FileSystem, and plugin-backed shape behavior stays in its plugin and generic tests | `layering` |
 | Documentation checks | links, paths, SHAs, recorded metrics and selected command transcripts stay current | `consistency` |
 
 The test suite includes positive and negative paths. Examples include invalid polygon
@@ -25,8 +25,8 @@ round trips.
 
 | metric | recorded value |
 | --- | ---: |
-| Source commits at the validated snapshot | 183 |
-| CTest registrations | 141 |
+| Source commits at the validated snapshot | 187 |
+| CTest registrations | 148 |
 | static_assert occurrences | 61 |
 | source files containing static_assert | 21 |
 

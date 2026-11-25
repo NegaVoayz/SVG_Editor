@@ -213,6 +213,9 @@ expect_cli("polygon"
 expect_cli("box marker"
     "init; create box status 0 0 10 10 \"L\"; show status"
     "box#status  parent=svg\n  x=0 y=0 w=10 h=10\n  label=L")
+expect_cli("match marker"
+    "init; create match m 10 20; set m head-radius 2; set m body-length 5; show m"
+    "match#m  parent=svg\n  head-radius=2\n  body-length=5\n  transform=translate(10 20)")
 expect_cli("zoom"
     "init; create rect r 0 0 1 1; zoom 2; history"
     "zoom 2x")

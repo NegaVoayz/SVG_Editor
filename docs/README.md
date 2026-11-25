@@ -53,7 +53,8 @@ cmake --preset default \
   -DSVG_EDITOR_TINYXML2_TAG=11.0.0
 ```
 
-The normal build also creates `Ui/plugins/stats.dll` and `Ui/plugins/box.dll` beside the executable. Plugin
+The normal build also creates `Ui/plugins/stats.dll`, `Ui/plugins/box.dll`, and
+`Ui/plugins/match.dll` beside the executable. Plugin
 modules must be built with the same C++ toolchain as the host.
 
 ## Running
@@ -118,6 +119,7 @@ The instructions are:
 | `create text <id> <x> <y> "content"`            | a text element, and the character data inside it           |
 | `create g <id>`                                 | a group                                                    |
 | `create box <id> <x> <y> <w> <h> "label" [fill]` | a labelled box: a marked group with a rectangle and text |
+| `create match <id> <x> <y>`                     | a red-headed match with a yellow body                      |
 | `delete <id>`                                   | the node and its descendants                               |
 | `move <id> <dx> <dy> [transform\|params] [cascade\|restrict]` | a node's params or transform, or a container's descendants |
 | `scale <id> <factor> [transform\|params] [cascade\|restrict]` | a node's params or transform, or a container's descendants |
@@ -132,7 +134,7 @@ The instructions are:
 | `save [file.svg]`                               | write it, where it was read from by default                |
 | `help` / `exit`                                 | show the command list / leave the editor                   |
 
-`stats` is a command plugin and `box` is a combined data/operation plugin. The CLI
+`stats` is a command plugin; `box` and `match` are combined data/operation plugins. The CLI
 tokenizes a line once, checks registered multi-word operation phrases such as
 `create box`, then resolves built-in words, and otherwise asks the automatically loaded
 command registry. Plugins placed in the directory next to `svg-editor.exe` appear in
@@ -158,6 +160,31 @@ be ungrouped and unsupported properties return typed plugin errors. If the label
 missing, a text edit is refused by the plugin rather than falling through to a backend
 selector error. Without `box.dll`, a marked group is just an ordinary `g` with visible
 children and its `data-kind` property.
+
+A match is a virtual frontend entity supplied by `match.dll`. `create match m 10 20`
+writes one marked group, a red circle, and a yellow rectangle in one backend transaction.
+The circle defaults to radius `1`; the rectangle is `(-0.5,0)` to `(0.5,-3)` in the
+group's local coordinates. The frontend exposes one `match#m` entity with typed
+`head-radius` and `body-length` properties:
+
+```text
+svg> create match m 10 20
+match#m created
+svg> show m
+match#m  parent=svg
+  head-radius=1
+  body-length=3
+  transform=translate(10 20)
+svg> set m head-radius 2
+match#m updated: head-radius=2
+svg> set m body-length 5
+match#m updated: body-length=5
+```
+
+Changing `body-length` updates the rectangle's height and top edge together so its lower
+edge stays at the group origin. Both sizes must be greater than zero. The circle and
+rectangle ids are hidden from frontend targeting, and SVG save/read reconstructs the same
+virtual match. Without `match.dll`, the marked group renders as an ordinary `g`.
 
 ### Polygon elements
 

@@ -19,6 +19,7 @@ tree costs are in [Model.md](Model.md); plugin registration is in
 | `Interpreter/` | projection registry, plugin interception, frontend/backend translation | Ir, Operation, Planner |
 | `Plugin/` | DLL discovery, ABI validation, staged registries, guarded sessions | Interpreter |
 | `Plugins/Box/` | box data and operation plugin | PluginApi |
+| `Plugins/Match/` | match data, operation, and property plugin | PluginApi |
 | `Plugins/Stats/` | IR command plugin | PluginApi |
 | `Ui/` | text syntax, IR rendering, core command registry | Ir, Operation, Interpreter |
 | `Cli` executable | prompt and composition root | Ui, Interpreter, Plugin, Model, Editor, FileSystem |
@@ -94,7 +95,8 @@ contains a frontend entity id or the root marker. The interpreter owns translati
 Separate targets let the data protocol evolve without adding operation alternatives and
 let the operation parser evolve without changing entity/view structures. It also makes
 the plugin staging API clear: data plugins register descriptors and projectors;
-operation plugins register parsers, translators, and interceptors.
+operation plugins register parsers, translators, interceptors, and plugin-owned property
+hooks.
 
 ## Backend dispatch
 
@@ -235,8 +237,8 @@ that include paths cannot express:
 
 - only Model may use MVCCHive;
 - only FileSystem may use tinyxml2;
-- box-specific type ids and create phrases exist only in the box plugin and its generic
-  tests, not in host code.
+- plugin-specific type ids, create phrases, and data-kind markers exist only in their
+  plugins and generic tests, not in host code.
 
 ## Design patterns
 
@@ -261,9 +263,10 @@ it is the layer that owns projection and translation between two typed protocols
 | new frontend property on an existing virtual type | plugin `TypeDescriptor` and projector; property schema validation |
 | new plugin-defined type | data registration with a namespaced `TypeId` |
 | new plugin-owned create form | operation extension exact phrase, parser, translator |
+| new plugin-owned attribute | `SetPluginProperty` parsed by the target type's property hook |
 | new backend attribute shared by ordinary SVG and plugins | backend Protocol/Editor change, then normal IR projection |
 | new backend-only tree primitive | backend Intent, Editor/Planner route, and `TreeChangeIntent` only if plugins need atomic batches |
-| box-specific behavior | `Plugins/Box` only |
+| box or match behavior | its corresponding `Plugins/<Kind>` directory only |
 | new core command | Ui parser plus frontend `Operation`; interpreter translation; backend route if needed |
 | new UI kind display | generic IR renderer or descriptor field, not a backend node branch |
 | new frontend process/network transport | not currently defined; IR is in-process C++ with no wire codec |
