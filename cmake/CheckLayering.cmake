@@ -5,7 +5,7 @@
 #
 # Run by ctest as: cmake -DSOURCE_DIR=<project> -P cmake/CheckLayering.cmake
 
-set(modules Editor FileSystem Planner Ui Protocol tests)
+set(modules Editor FileSystem Planner Plugin Plugins Ui Protocol tests)
 set(offenders "")
 
 foreach(module IN LISTS modules)

@@ -253,6 +253,29 @@ written in and what one word spells, `Rendering.cc` is the other direction of th
 and the test reads both the verb table and the element-kind table and fails if the
 help omits either complete list.
 
+### Runtime plugin commands
+
+The built-in table still wins every name it contains. When the first word is not built in,
+the CLI consults the DLL command registry loaded from the `plugins` directory beside the
+executable. The tokenizer runs once, so a plugin receives a `ParsedCommandView` containing
+the command name and remaining parsed words. Quoting and bracket grouping are already
+resolved.
+
+Registration passes a `CommandSet&` to the DLL's fixed register function. Each entry names
+the command, a help summary, an advisory read/change hint, and a function pointer returning
+an `Outcome`. The hint may be wrong: execution still proceeds and the returned `Outcome`
+is authoritative. Help groups loaded commands using the hint.
+
+The DLL calls only a guarded `PluginSession`. Its read methods traverse the document, its
+`dispatch()` method handles one complete built-in-style `Intent`, and its `apply()` method
+combines a sequence of `TreeChangeIntent`s into one transaction. Batch steps read the
+transaction overlay, so later steps can target SVG ids created earlier in the same batch.
+The batch commits once and returns one `PluginTransaction` history event containing the
+plugin's summary. Any refusal rolls the whole batch back.
+
+[Plugins.md](Plugins.md) records the ABI, loading failure policy, lifetime rules and the
+built-in `stats` plugin.
+
 `set` is the one instruction whose *attribute* is a runtime name, and it is typed in two
 places so no layer below the front end parses a string. `Intent.hh` holds one struct per
 attribute (`SetX`, `SetFill`, `SetTransform`, ...), grouped as the `Set` variant the same way

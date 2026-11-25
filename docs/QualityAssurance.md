@@ -9,7 +9,8 @@ and documentation checks. A change is complete only when all four agree.
 | --- | --- | --- |
 | Compile-time structure | every closed variant has a route or renderer; missing payload, attribute, or intent cases fail the build with `-Werror` or `/WX` | `static_assert` sites in Protocol, Model, Editor, FileSystem and Ui |
 | Unit tests | value parsing, geometry, transforms, tree storage, history storage, rendering and SVG round trips | `document`, `geometry`, `transform_matrix`, `rendering`, `svg_io`, `file_system` |
-| Integration tests | typed intentions reach the owning module and preserve atomicity | `pipeline`, `create_atomicity`, `transaction_atomicity` |
+| Integration tests | typed intentions reach the owning module and preserve atomicity | `pipeline`, `create_atomicity`, `transaction_atomicity`, `plugin_batch` |
+| Plugin tests | DLL discovery, ABI checks, registration policy, guarded session and runtime failures | `plugin_runtime` |
 | CLI tests | documented command chains, exact structured output, refusals, files and exit behavior | the `cli_*` registrations in CTest |
 | Architecture checks | MVCCHive stays in Model and tinyxml2 stays in FileSystem | `layering` |
 | Documentation checks | links, paths, SHAs, recorded metrics and selected command transcripts stay current | `consistency` |
@@ -23,10 +24,10 @@ checkout, and save/read round trips.
 
 | metric | recorded value |
 | --- | ---: |
-| Source commits at the validated snapshot | 172 |
-| CTest registrations | 128 |
-| static_assert occurrences | 67 |
-| source files containing static_assert | 21 |
+| Source commits at the validated snapshot | 175 |
+| CTest registrations | 134 |
+| static_assert occurrences | 68 |
+| source files containing static_assert | 22 |
 
 The `consistency` test recomputes these values. A mismatch fails the suite so the recorded
 facts cannot silently drift.

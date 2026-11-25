@@ -14,7 +14,9 @@ history and cost model are in [Model.md](Model.md).
 | `Protocol/`         | the vocabulary the pipeline passes around: selectors, node names, intents, views, events, read diagnostics, refusals and outcomes | Model (for the values) |
 | `Editor/`           | translates one change intent into tree transactions                 | Model, Protocol               |
 | `Planner/`          | decides what one instruction means, and owns display-only view state | Model, Editor, FileSystem, Protocol |
-| `Ui/`               | the text front end: parses one line into an intent and prints the outcome | Planner, Model, Protocol |
+| `Plugin/`           | DLL discovery and the guarded host session for runtime commands    | Planner, Protocol, Model |
+| `Plugins/`          | separately built command DLLs such as `stats`                      | PluginApi, Protocol, Model |
+| `Ui/`               | the text front end: parses one line into an intent and prints the outcome | Planner, Plugin, Model, Protocol |
 
 Three rules hold the shape together:
 
@@ -198,10 +200,10 @@ specialized handler; a factory subclass becomes an overload; a Strategy object b
 table row. The patterns' intent survives, but the dispatch is composition and type-level
 selection rather than an object graph.
 
-The price is deliberate: the alternatives are closed at compile time. A new command or
-node kind is a source change and a rebuild, not a runtime plugin. In exchange, the cases
-cannot drift apart, and the compiler tells the developer exactly which handler is
-missing.
+The built-in alternatives remain closed at compile time. New command DLLs use the separate
+runtime registry in [Plugins.md](Plugins.md); they can add command names, but they operate
+only through typed Intents and the guarded session. Node kinds and built-in attributes stay
+compile-time closed, so the exhaustive visitors cannot drift apart.
 
 ## Design patterns: the GoF catalogue
 
@@ -308,6 +310,7 @@ The target graph is therefore one DAG:
 
 ```text
 Cli -> Ui -> Protocol -> Model -> MVCCHive
+Cli -> Plugin -> Planner
 Cli -> Planner -> Editor -> Model
                      \-> FileSystem -> Model
 Cli -> Model
@@ -315,6 +318,7 @@ Cli -> FileSystem
 Planner -> Model
 Planner -> FileSystem
 Ui -> Model
+plugin DLL -> PluginApi -> Protocol -> Model
 FileSystem -> Protocol -> Model
 FileSystem -> tinyxml2
 ```
@@ -363,7 +367,8 @@ abstraction worthwhile. The third group is as much a design decision as the firs
 | --- | --- | --- |
 | A GUI or web front end replaces the terminal | Mostly | `Intent` in, `Outcome` out, and `Ui/src/Rendering.cc` owns the wording. The prompt loop and the composition root in `Ui/src/main.cc` are terminal-shaped, so a front end would need a session/application object and an event loop around the same Planner |
 | The supported SVG subset grows | Yes | Add the payload alternative first, then one strict reader mapping, one writer case and one entry in the renderer's exhaustive visitors. The parser stages values before touching `TreeStore`, so a new schema rule cannot expose a half-loaded document. A feature needing namespace resolution beyond the pointer-free snapshot would extend the adapter |
-| A new command is added | Yes, at compile time | Add an intent struct to `Intent`/`ChangeIntent`, a row and reader in `Ui/src/Command.cc`, and a Planner or Editor route. A missing route is `static_assert(false, ...)` naming the type, not a runtime fallback |
+| A new basic command is added | Yes, at compile time | Add an intent struct to `Intent`/`ChangeIntent`, a row and reader in `Ui/src/Command.cc`, and a Planner or Editor route. A missing route is `static_assert(false, ...)` naming the type, not a runtime fallback |
+| A new extension command is added | Yes, at runtime | Build a DLL against `PluginApi`, export the ABI and register symbols, and place it beside the executable. The command combines existing typed Intents through `PluginSession`; a genuinely new Intent still changes the host protocol |
 | A new element kind is added | Yes, at compile time | Extend `Create` and the `Node` payload variants; the element-name visitors, builders and renderer fail to compile until each new kind is named. Runtime plugin kinds are not supported |
 | A new attribute is added | Yes, at compile time | One `SetX`-style struct with its `name`, one row in `Ui/src/Set.cc`, and an Editor write. The closed `Set` variant means an unhandled attribute cannot disappear into a stringly typed default |
 | The storage engine changes | Partly | `TreeStore` is the only place that opens MVCCHive, so the edit/read code is insulated. `Document.hh` and `TreeStore.hh` still expose hive types, and the CMake link is public because the hive is held by value; a swap touches Model's headers and build file |
@@ -379,7 +384,7 @@ abstraction worthwhile. The third group is as much a design decision as the firs
 | A format other than SVG is imported or exported | Not reserved | `FileSystem` owns SVG parsing and line formatting while Model accepts format-neutral staged trees. A second format can reuse that tree boundary, but the codec selection and parser lifecycle are not designed yet |
 | The pipeline is split across a process or network | Not reserved | `Intent`, `View`, `Event` and `Refusal` are in-process C++ values with no serialization or versioning. The clean boundary makes it possible, but no wire format is reserved |
 
-The deliberate omissions are the plugin node protocol, runtime attribute bags, a generic
+The deliberate omissions are a plugin node-kind protocol, runtime attribute bags, a generic
 document model, an observer/event bus, and a generic file-codec layer. Each would add an
 extension point before there is a second implementation to justify it, and each would
 weaken one of the guarantees this code relies on: exhaustive visitors, typed attributes,

@@ -5,7 +5,8 @@ into a typed intent, and the Planner decides what it means. Model serves views, 
 Editor serves tree edits, and FileSystem serves file and context operations. The
 design is split by role: [Structure.md](Structure.md) is the overview and dependency map,
 [Pipeline.md](Pipeline.md) covers the vocabulary and command path, and
-[Model.md](Model.md) covers the tree, history and storage costs. The submission record is
+[Model.md](Model.md) covers the tree, history and storage costs.
+[Plugins.md](Plugins.md) defines the runtime DLL command ABI and loading rules. The submission record is
 split across [Process.md](Process.md), [QualityAssurance.md](QualityAssurance.md), and
 [Consistency.md](Consistency.md); [Submission.md](Submission.md) defines how the tagged
 archive is published and built.
@@ -49,6 +50,9 @@ cmake --preset default \
   -DSVG_EDITOR_TINYXML2_REPOSITORY=https://host/mirror/tinyxml2.git \
   -DSVG_EDITOR_TINYXML2_TAG=11.0.0
 ```
+
+The normal build also creates `Ui/plugins/stats.dll` beside the executable. Plugin
+modules must be built with the same C++ toolchain as the host.
 
 ## Running
 
@@ -102,6 +106,7 @@ The instructions are:
 | `show <id>`                                     | one element's attributes, and the parent it hangs from     |
 | `history [n]`                                   | edits around HEAD, newest first; 20 by default |
 | `zoom <factor>`                                 | the display scale, without changing the document            |
+| `stats`                                         | count non-root elements by kind, loaded from `stats.dll`    |
 | `canvas` / `canvas <w> [h]`                     | read the document's size / set it, and start the history over |
 | `create rect <id> <x> <y> <w> <h> [fill]`       | a rectangle                                                |
 | `create circle <id> <cx> <cy> <r> [fill]`       | a circle                                                   |
@@ -124,6 +129,13 @@ The instructions are:
 | `read <file.svg>`                               | read a document                                            |
 | `save [file.svg]`                               | write it, where it was read from by default                |
 | `help` / `exit`                                 | show the command list / leave the editor                   |
+
+`stats` is a plugin command. The CLI tokenizes a line once, resolves built-in words
+first, and otherwise asks the automatically loaded plugin registry. Plugins placed in the
+directory next to `svg-editor.exe` appear in `help`; malformed DLLs and duplicate names
+produce warnings without preventing the editor or other plugins from running. See
+[Plugins.md](Plugins.md) for the ABI, registration function, guarded session and atomic
+batch rules.
 
 Every `create` also takes `in <gid>`, which is where the element goes: without it, the
 element is the last child of the root. A node is named by its SVG id; `/` or `svg` names
@@ -320,6 +332,8 @@ the accepted syntax. The root keeps its `xmlns` and `viewBox`; text elements kee
 | `SvgEditor::Protocol`   | `Protocol/`     | Model (for the values)             |
 | `SvgEditor::Editor` | `Editor/`           | Model, Protocol                    |
 | `SvgEditor::Planner`| `Planner/`          | Model, Editor, FileSystem, Protocol |
+| `SvgEditor::Plugin` | `Plugin/`           | PluginApi, Planner                 |
+| `SvgEditor::PluginApi` | `Plugin/`        | Protocol, Model (headers only)     |
 | `SvgEditor::Ui`     | `Ui/`               | Protocol, Model                    |
 | `Cli`               | `Ui/`               | Ui, Planner, Model, FileSystem     |
 
@@ -327,6 +341,10 @@ the accepted syntax. The root keeps its `xmlns` and `viewBox`; text elements kee
 library that a test can link. `Cli` is the small executable around it and the composition
 root: it owns the document, constructs Editor and FileSystem, and gives all three to the
 Planner. What it must not do is decide what an instruction means.
+
+The CLI links `SvgEditor::Plugin`, which loads command DLLs from the executable-adjacent
+`plugins` directory and exposes only a guarded `PluginSession` to them. The plugin API is
+header-only so a command DLL does not need host imports.
 
 Only `Model/` may *use* MVCCHive: its transactions, commit ids and virtual ids are
 Model's business, and an edit or a read from any other module goes through Model's

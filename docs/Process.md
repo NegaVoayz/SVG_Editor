@@ -13,7 +13,7 @@ retargeted, refreshed and built.
 
 ## Scope and baseline
 
-The submission baseline for the A-08 through A-13 issue round was commit `6396838`.
+The submission baseline for the A-08 through A-13 issue round was commit `3bd3504`.
 Before making changes, every reported defect was reproduced against the built CLI, and
 every design claim was traced to its implementation or test. The resulting work kept the
 existing architecture:
@@ -24,6 +24,12 @@ existing architecture:
 - `FileSystem` owns SVG/XML parsing, serialization, paths and context baselines.
 - `Model` owns the tree, history, and storage.
 - `Protocol` contains the typed vocabulary shared by those modules.
+
+The later runtime-command extension kept those boundaries. `Editor` staging was first
+factored into a caller-owned transaction in `a91b427`, and `741564a` added the versioned
+plugin ABI, executable-adjacent DLL loader, guarded `PluginSession`, dynamic help and the
+`stats` plugin. Batch steps see earlier staged SVG ids, but still publish one MVCCHive
+commit and one history entry. Plugins never receive the raw hive.
 
 ## Change method
 
