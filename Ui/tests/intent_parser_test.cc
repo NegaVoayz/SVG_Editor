@@ -34,16 +34,6 @@ using Ungroup = op::Ungroup;
 using AddTo = op::AddTo;
 using Front = op::Front;
 using Back = op::Back;
-using SetX = op::SetX;
-using SetR = op::SetR;
-using SetPoints = op::SetPoints;
-using SetOpacity = op::SetOpacity;
-using SetClass = op::SetClass;
-using SetText = op::SetText;
-using SetContent = op::SetContent;
-using SetTransform = op::SetTransform;
-using SetFill = op::SetFill;
-using SetPluginProperty = op::SetPluginProperty;
 using Show = op::Show;
 using ShowTree = op::ShowTree;
 using ShowHistory = op::ShowHistory;
@@ -82,9 +72,8 @@ bool holds(const Request& line) {
     if constexpr (std::is_constructible_v<Create, T>) {
         return std::holds_alternative<Create>(intent) &&
                std::holds_alternative<T>(std::get<Create>(intent));
-    } else if constexpr (std::is_constructible_v<Set, T>) {
-        return std::holds_alternative<Set>(intent) &&
-               std::holds_alternative<T>(std::get<Set>(intent));
+    } else if constexpr (std::is_same_v<Set, T>) {
+        return std::holds_alternative<Set>(intent);
     } else {
         return std::holds_alternative<T>(intent);
     }
@@ -94,7 +83,7 @@ template<typename T>
 const T& as(const Request& line) {
     const Intent& intent = std::get<Intent>(line);
     if constexpr (std::is_constructible_v<Create, T>) return std::get<T>(std::get<Create>(intent));
-    else if constexpr (std::is_constructible_v<Set, T>) return std::get<T>(std::get<Set>(intent));
+    else if constexpr (std::is_same_v<Set, T>) return std::get<Set>(intent);
     else return std::get<T>(intent);
 }
 
@@ -237,8 +226,8 @@ int main() {
     CHECK(holds<CreateText>(quoted_quote));
     if (holds<CreateText>(quoted_quote)) CHECK(as<CreateText>(quoted_quote).content == "say \"hi\"");
     const Request quoted_backslash = parse("set title text \"a\\\\b\"");
-    CHECK(holds<SetText>(quoted_backslash));
-    if (holds<SetText>(quoted_backslash)) CHECK(as<SetText>(quoted_backslash).value == "a\\b");
+    CHECK(holds<Set>(quoted_backslash));
+    if (holds<Set>(quoted_backslash)) CHECK(as<Set>(quoted_backslash).value == "a\\b");
 
     // A line whose first non-space character is '#' is a comment, including any
     // semicolons after it.
@@ -304,103 +293,46 @@ int main() {
     CHECK(refuses(parse("move layer 1 1 cascade restrict")));
     CHECK(refuses(parse("move layer 1 1 sideways")));
 
-    // `set` names one attribute at runtime; the name is in the table and decides both the
-    // value's syntax and which typed instruction comes out.
+    // Every property is the same frontend operation. The parser does not recognize core
+    // names or parse values; the interpreter and the target plugin own those decisions.
     const Request set_x = parse("set box x 50");
-    CHECK(holds<SetX>(set_x));
-    if (holds<SetX>(set_x)) {
-        CHECK(name_in(as<SetX>(set_x).node) == "box");
-        CHECK(std::get<Length>(as<SetX>(set_x).value).unit == Length::Unit::UserUnit);
+    CHECK(holds<Set>(set_x));
+    if (holds<Set>(set_x)) {
+        const Set& property = as<Set>(set_x);
+        CHECK(property.node.id == "box");
+        CHECK(property.name == "x");
+        CHECK(property.value == "50");
     }
 
     const Request set_fill = parse("set box fill #00ff00");
-    CHECK(holds<SetFill>(set_fill));
-    if (holds<SetFill>(set_fill)) {
-        CHECK(std::holds_alternative<Color>(as<SetFill>(set_fill).value));
-        CHECK(std::holds_alternative<Color::RGB>(std::get<Color>(as<SetFill>(set_fill).value).specific));
+    CHECK(holds<Set>(set_fill));
+    if (holds<Set>(set_fill)) {
+        CHECK(as<Set>(set_fill).name == "fill");
+        CHECK(as<Set>(set_fill).value == "#00ff00");
     }
 
-    const Request set_points = parse("set p points \"0,0 10,0 5,10\"");
-    CHECK(holds<SetPoints>(set_points));
-    if (holds<SetPoints>(set_points)) CHECK(as<SetPoints>(set_points).value.size() == 3);
-    CHECK(refuses(parse("set p points \"0,0\"")));
-    CHECK(refuses(parse("set p points \"0,0 10,0\"")));
-
-    const Request set_opacity = parse("set p opacity 0.5");
-    CHECK(holds<SetOpacity>(set_opacity));
-    if (holds<SetOpacity>(set_opacity)) CHECK(as<SetOpacity>(set_opacity).value == 0.5F);
-
-    const Request set_class = parse("set box class \"layer one\"");
-    CHECK(holds<SetClass>(set_class));
-    if (holds<SetClass>(set_class)) CHECK(as<SetClass>(set_class).value == "layer one");
-
-    const Request set_text = parse("set title text \"My Diagram v2\"");
-    CHECK(holds<SetText>(set_text));
-    if (holds<SetText>(set_text)) CHECK(as<SetText>(set_text).value == "My Diagram v2");
-
-    const Request set_content = parse("set title content \"legacy spelling\"");
-    CHECK(holds<SetContent>(set_content));
-
-    const Request set_transform = parse("set layer transform translate(5 6)");
-    CHECK(holds<SetTransform>(set_transform));
-    if (holds<SetTransform>(set_transform)) {
-        const Transform& value = as<SetTransform>(set_transform).value;
-        CHECK(value.a == 1.0F);
-        CHECK(value.b == 0.0F);
-        CHECK(value.c == 0.0F);
-        CHECK(value.d == 1.0F);
-        CHECK(numeric_value(value.e) == 5.0F);
-        CHECK(numeric_value(value.f) == 6.0F);
+    const Request plugin_property = parse("set box colour \"warm red\"");
+    CHECK(holds<Set>(plugin_property));
+    if (holds<Set>(plugin_property)) {
+        CHECK(as<Set>(plugin_property).name == "colour");
+        CHECK(as<Set>(plugin_property).value == "warm red");
     }
 
-    const Request set_transform_list = parse("set layer transform \"scale(2 2) rotate(30) scale(3 1) rotate(45)\"");
-    CHECK(holds<SetTransform>(set_transform_list));
-    if (holds<SetTransform>(set_transform_list)) {
-        const Transform& value = as<SetTransform>(set_transform_list).value;
-        CHECK(std::fabs(value.a - 2.9671278F) < 1.0e-4F);
-        CHECK(std::fabs(value.b - 3.3460652F) < 1.0e-4F);
-        CHECK(std::fabs(value.c + 4.3813414F) < 1.0e-4F);
-        CHECK(std::fabs(value.d + 0.8965755F) < 1.0e-4F);
-        CHECK(numeric_value(value.e) == 0.0F);
-        CHECK(numeric_value(value.f) == 0.0F);
+    const Request transform_property =
+        parse("set layer transform \"rotate(30 10 20) skewX(15)\"");
+    CHECK(holds<Set>(transform_property));
+    if (holds<Set>(transform_property)) {
+        CHECK(as<Set>(transform_property).name == "transform");
+        CHECK(as<Set>(transform_property).value == "rotate(30 10 20) skewX(15)");
     }
 
-    const Request set_transform_forms =
-        parse("set layer transform \"rotate(30 10 20) skewX(15) skewY(-5)\"");
-    CHECK(holds<SetTransform>(set_transform_forms));
-    if (holds<SetTransform>(set_transform_forms)) {
-        const Transform& value = as<SetTransform>(set_transform_forms).value;
-        CHECK(std::fabs(value.a - 0.8894679F) < 1.0e-4F);
-        CHECK(std::fabs(value.b - 0.4125113F) < 1.0e-4F);
-        CHECK(std::fabs(value.c + 0.2679492F) < 1.0e-4F);
-        CHECK(std::fabs(value.d - 1.0F) < 1.0e-4F);
-        CHECK(std::fabs(numeric_value(value.e) - 11.339746F) < 1.0e-3F);
-        CHECK(std::fabs(numeric_value(value.f) + 2.320508F) < 1.0e-3F);
+    const Request malformed_core_value = parse("set box x wide");
+    CHECK(holds<Set>(malformed_core_value));
+    if (holds<Set>(malformed_core_value)) {
+        CHECK(as<Set>(malformed_core_value).value == "wide");
     }
 
-    const Request clear_transform = parse("set layer transform none");
-    CHECK(holds<SetTransform>(clear_transform));
-    if (holds<SetTransform>(clear_transform)) CHECK(is_identity(as<SetTransform>(clear_transform).value));
-
-    const Request empty_transform = parse("set layer transform \"\"");
-    CHECK(holds<SetTransform>(empty_transform));
-    if (holds<SetTransform>(empty_transform)) CHECK(is_identity(as<SetTransform>(empty_transform).value));
-
-    const Request unknown_attribute = parse("set box colour red");
-    CHECK(holds<SetPluginProperty>(unknown_attribute));
-    if (holds<SetPluginProperty>(unknown_attribute)) {
-        const SetPluginProperty& property = as<SetPluginProperty>(unknown_attribute);
-        CHECK(property.node.id == "box");
-        CHECK(property.name == "colour");
-        CHECK(property.value == "red");
-    }
-
-    // a name the table knows but this node does not carry gets past the front end: whether
-    // the node carries it is a question for the layer that holds the node.
-    CHECK(holds<SetR>(parse("set circle r 5")));
     CHECK(refuses(parse("set box x")));
-    CHECK(refuses(parse("set box x wide")));
-    CHECK(refuses(parse("set layer transform translate(wide 1)")));
 
     const Request grouped = parse("group pair box ruler");
     CHECK(holds<Group>(grouped));

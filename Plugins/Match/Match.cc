@@ -192,62 +192,77 @@ PluginResult create_match(const operation::ExtensionOperation& extension, Backen
     return PluginResult::translated(std::move(edits), "match#" + match->id + " created");
 }
 
-std::string attribute_name(const Set& set) {
-    return std::visit([](const auto& attribute) { return std::string{attribute.name}; }, set);
-}
-
-PluginResult set_match_property(const operation::SetPluginProperty& property,
+PluginResult set_match_property(const operation::SetProperty& property,
                                 BackendSession& session, Id anchor) {
     const std::optional<MatchParts> match = parts(session, anchor);
     if (!match) return PluginResult::pass();
 
-    if (property.name != "head-radius" && property.name != "body-length") {
-        return PluginResult::refused(ir::Failure{
-            std::string{plugin_id}, "unsupported-property",
-            "match#" + match->id + " has no attribute " + property.name});
-    }
-    const std::optional<LengthPercentage> length = operation::parse_length(property.value);
-    if (!length) {
-        return PluginResult::refused(ir::Failure{
-            std::string{plugin_id}, "invalid-size",
-            "cannot read '" + property.value + "' as " + property.name});
-    }
-    if (numeric_value(*length) <= 0.0F) {
-        return PluginResult::refused(ir::Failure{
-            std::string{plugin_id}, "invalid-size",
-            property.name + " must be greater than zero"});
+    if (property.name == "head-radius" || property.name == "body-length") {
+        const std::optional<LengthPercentage> length =
+            operation::parse_length(property.value);
+        if (!length) {
+            return PluginResult::refused(ir::Failure{
+                std::string{plugin_id}, "invalid-size",
+                "cannot read '" + property.value + "' as " + property.name});
+        }
+        if (numeric_value(*length) <= 0.0F) {
+            return PluginResult::refused(ir::Failure{
+                std::string{plugin_id}, "invalid-size",
+                property.name + " must be greater than zero"});
+        }
+
+        std::vector<TreeChangeIntent> edits;
+        if (property.name == "head-radius") {
+            if (match->head == no_id) {
+                return PluginResult::refused(ir::Failure{
+                    std::string{plugin_id}, "missing-head",
+                    "match#" + match->id + " has no head child"});
+            }
+            edits.push_back(Set{SetR{SvgIdRef{match->id + "-head"}, *length}});
+        } else {
+            if (match->body == no_id) {
+                return PluginResult::refused(ir::Failure{
+                    std::string{plugin_id}, "missing-body",
+                    "match#" + match->id + " has no body child"});
+            }
+            edits.push_back(Set{SetY{SvgIdRef{match->id + "-body"}, negated(*length)}});
+            edits.push_back(Set{SetH{SvgIdRef{match->id + "-body"}, *length}});
+        }
+        return PluginResult::translated(
+            std::move(edits), "match#" + match->id + " updated: " + property.name + "=" +
+                                  property.value);
     }
 
-    std::vector<TreeChangeIntent> edits;
-    if (property.name == "head-radius") {
-        if (match->head == no_id) {
-            return PluginResult::refused(ir::Failure{
-                std::string{plugin_id}, "missing-head",
-                "match#" + match->id + " has no head child"});
-        }
-        edits.push_back(Set{SetR{SvgIdRef{match->id + "-head"}, *length}});
-    } else {
-        if (match->body == no_id) {
-            return PluginResult::refused(ir::Failure{
-                std::string{plugin_id}, "missing-body",
-                "match#" + match->id + " has no body child"});
-        }
-        edits.push_back(Set{SetY{SvgIdRef{match->id + "-body"}, negated(*length)}});
-        edits.push_back(Set{SetH{SvgIdRef{match->id + "-body"}, *length}});
+    if (property.name == "class") {
+        return PluginResult::translated(
+            {Set{SetClass{SvgIdRef{match->id}, property.value}}},
+            "match#" + match->id + " updated: class=\"" + property.value + "\"");
     }
-    return PluginResult::translated(
-        std::move(edits), "match#" + match->id + " updated: " + property.name + "=" +
-                              property.value);
+    if (property.name == "opacity") {
+        const std::optional<float> value = operation::parse_number(property.value);
+        if (!value) {
+            return PluginResult::refused(ir::Failure{
+                std::string{plugin_id}, "invalid-opacity",
+                "cannot read '" + property.value + "' as opacity"});
+        }
+        return PluginResult::translated(
+            {Set{SetOpacity{SvgIdRef{match->id}, *value}}},
+            "match#" + match->id + " updated: opacity=" + property.value);
+    }
+
+    return PluginResult::refused(ir::Failure{
+        std::string{plugin_id}, "unsupported-property",
+        "match#" + match->id + " has no attribute " + property.name});
 }
 
 PluginResult intercept(const Intent& intent, BackendSession& session, Id anchor) {
     const std::optional<MatchParts> match = parts(session, anchor);
     if (!match) return PluginResult::pass();
 
-    if (const auto* set = std::get_if<Set>(&intent)) {
+    if (std::holds_alternative<Set>(intent)) {
         return PluginResult::refused(ir::Failure{
             std::string{plugin_id}, "unsupported-property",
-            "match#" + match->id + " has no attribute " + attribute_name(*set)});
+            "match#" + match->id + " does not support this core property"});
     }
 
     auto translated = [](TreeChangeIntent edit, std::string summary) {

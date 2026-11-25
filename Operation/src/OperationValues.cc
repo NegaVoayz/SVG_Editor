@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace svg_editor::operation {
 
@@ -92,6 +93,60 @@ std::optional<Color> rgb_function(std::string_view text) {
     return Color{Color::FuncRGB{channel[0], channel[1], channel[2]}};
 }
 
+std::optional<Transform> transform_step(std::string_view name,
+                                        const std::vector<std::string_view>& words) {
+    if (name == "translate" && (words.size() == 1 || words.size() == 2)) {
+        const std::optional<LengthPercentage> x = parse_length(words[0]);
+        if (!x) return std::nullopt;
+        if (words.size() == 1) return translated(*x, Length{0.0F, Length::Unit::UserUnit});
+        const std::optional<LengthPercentage> y = parse_length(words[1]);
+        if (!y) return std::nullopt;
+        return translated(*x, *y);
+    }
+
+    if (name == "scale" && (words.size() == 1 || words.size() == 2)) {
+        const std::optional<float> x = number_of(words[0]);
+        if (!x) return std::nullopt;
+        const std::optional<float> y = words.size() == 1 ? x : number_of(words[1]);
+        if (!y) return std::nullopt;
+        return scaled(*x, *y);
+    }
+
+    if (name == "rotate" && (words.size() == 1 || words.size() == 3)) {
+        const std::optional<float> degrees = number_of(words[0]);
+        if (!degrees) return std::nullopt;
+        if (words.size() == 1) return rotated(*degrees);
+        const std::optional<LengthPercentage> x = parse_length(words[1]);
+        const std::optional<LengthPercentage> y = parse_length(words[2]);
+        if (!x || !y) return std::nullopt;
+        return rotation_about(*degrees, *x, *y);
+    }
+
+    if (name == "skewX" && words.size() == 1) {
+        const std::optional<float> degrees = number_of(words[0]);
+        if (!degrees) return std::nullopt;
+        return skewed_x(*degrees);
+    }
+
+    if (name == "skewY" && words.size() == 1) {
+        const std::optional<float> degrees = number_of(words[0]);
+        if (!degrees) return std::nullopt;
+        return skewed_y(*degrees);
+    }
+
+    if (name == "matrix" && words.size() == 6) {
+        float value[6] = {};
+        for (std::size_t at = 0; at < 6; ++at) {
+            const std::optional<float> number = number_of(words[at]);
+            if (!number) return std::nullopt;
+            value[at] = *number;
+        }
+        return matrix_transform(value[0], value[1], value[2], value[3], value[4], value[5]);
+    }
+
+    return std::nullopt;
+}
+
 }  // namespace
 
 std::optional<LengthPercentage> parse_length(std::string_view text) {
@@ -141,5 +196,123 @@ std::optional<Color> parse_color(std::string_view text) {
 }
 
 std::optional<float> parse_number(std::string_view text) { return number_of(text); }
+
+std::optional<Transform> parse_transform(std::string_view text) {
+    if (text.find_first_not_of(" \t") == std::string_view::npos) return Transform{};
+
+    Transform result;
+    std::size_t index = 0;
+    bool any = false;
+    while (index < text.size()) {
+        while (index < text.size() &&
+               (text[index] == ' ' || text[index] == '\t' || text[index] == ',')) {
+            ++index;
+        }
+        if (index == text.size()) break;
+
+        std::size_t name_start = index;
+        while (index < text.size() && text[index] != '(') ++index;
+        if (index == text.size()) return std::nullopt;
+        while (name_start < index && (text[name_start] == ' ' || text[name_start] == '\t')) {
+            ++name_start;
+        }
+        std::size_t name_end = index;
+        while (name_end > name_start &&
+               (text[name_end - 1] == ' ' || text[name_end - 1] == '\t')) {
+            --name_end;
+        }
+        const std::string_view name = text.substr(name_start, name_end - name_start);
+
+        const std::size_t body_start = ++index;
+        while (index < text.size() && text[index] != ')') ++index;
+        if (index == text.size()) return std::nullopt;
+        const std::string_view body = text.substr(body_start, index - body_start);
+        ++index;
+
+        std::vector<std::string_view> words;
+        std::size_t at = 0;
+        while (at < body.size()) {
+            while (at < body.size() && (body[at] == ' ' || body[at] == ',')) ++at;
+            const std::size_t start = at;
+            while (at < body.size() && body[at] != ' ' && body[at] != ',') ++at;
+            if (start != at) words.push_back(body.substr(start, at - start));
+        }
+
+        const std::optional<Transform> step = transform_step(name, words);
+        if (!step) return std::nullopt;
+        const std::optional<Transform> composed = compose(result, *step);
+        if (!composed) return std::nullopt;
+        result = *composed;
+        any = true;
+    }
+    return any ? std::optional<Transform>{result} : std::nullopt;
+}
+
+std::optional<Container::ViewBox> parse_view_box(std::string_view text) {
+    float values[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+    std::size_t index = 0;
+    for (int part = 0; part < 4; ++part) {
+        while (index < text.size() &&
+               (text[index] == ' ' || text[index] == '\t' || text[index] == ',' ||
+                text[index] == '\r' || text[index] == '\n')) {
+            ++index;
+        }
+        if (index == text.size()) return std::nullopt;
+
+        double value = 0;
+        const char* begin = text.data() + index;
+        const char* end = text.data() + text.size();
+        const std::from_chars_result parsed = std::from_chars(begin, end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr == begin) return std::nullopt;
+        const std::optional<float> narrowed = finite_float(value);
+        if (!narrowed) return std::nullopt;
+        values[part] = *narrowed;
+        index = static_cast<std::size_t>(parsed.ptr - text.data());
+    }
+
+    while (index < text.size() &&
+           (text[index] == ' ' || text[index] == '\t' || text[index] == ',' ||
+            text[index] == '\r' || text[index] == '\n')) {
+        ++index;
+    }
+    if (index != text.size() || values[2] < 0.0F || values[3] < 0.0F) return std::nullopt;
+    return Container::ViewBox{values[0], values[1], values[2], values[3]};
+}
+
+std::optional<Text::Anchor> parse_text_anchor(std::string_view text) {
+    const std::string lowered = lowercase(text);
+    if (lowered == "start") return Text::Anchor::Start;
+    if (lowered == "middle") return Text::Anchor::Middle;
+    if (lowered == "end") return Text::Anchor::End;
+    return std::nullopt;
+}
+
+std::optional<std::vector<Shape::Point>> parse_points(std::string_view text) {
+    std::vector<std::string_view> values;
+    std::size_t index = 0;
+    while (index < text.size()) {
+        while (index < text.size() &&
+               (text[index] == ' ' || text[index] == '\t' || text[index] == ',')) {
+            ++index;
+        }
+        const std::size_t start = index;
+        while (index < text.size() && text[index] != ' ' && text[index] != '\t' &&
+               text[index] != ',') {
+            ++index;
+        }
+        if (start != index) values.push_back(text.substr(start, index - start));
+    }
+    if (values.size() < 6 || values.size() % 2 != 0) return std::nullopt;
+
+    std::vector<Shape::Point> points;
+    points.reserve(values.size() / 2);
+    for (std::size_t point = 0; point < values.size(); point += 2) {
+        const std::optional<LengthPercentage> x = parse_length(values[point]);
+        const std::optional<LengthPercentage> y = parse_length(values[point + 1]);
+        if (!x || !y) return std::nullopt;
+        points.push_back(Shape::Point{*x, *y});
+    }
+    return points;
+}
 
 }  // namespace svg_editor::operation

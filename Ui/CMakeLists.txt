@@ -4,7 +4,7 @@
 #
 # One source per question the front end answers: the boundary in IntentParser.cc, the core
 # command registry in Command.cc, one compiled command module per verb under commands/, the
-# element kinds `create` builds in Create.cc, the attributes `set` writes in Set.cc, the
+# element kinds `create` builds in Create.cc, the generic property boundary in Set.cc, the
 # shape a reader is written in and what one word spells in Syntax.cc, and the other
 # direction of the boundary in Rendering.cc and SvgValue.cc.
 add_library(Ui

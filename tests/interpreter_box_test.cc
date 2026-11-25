@@ -174,18 +174,16 @@ int main() {
     CHECK(hidden_failure != nullptr);
     if (hidden_failure != nullptr) CHECK(hidden_failure->code == "missing-entity");
 
-    CHECK(dispatch(interpreter, operation::SetProperty{
-                          operation::SetX{operation::EntityRef::named("status"), Length{
-                                                                                   55.0F,
-                                                                                   Length::Unit::UserUnit}}})
+    CHECK(dispatch(interpreter,
+                   operation::SetProperty{operation::EntityRef::named("status"), "x", "55"})
               .ok());
     const std::optional<Shape::Rect> moved_rect = raw_rect(document, "status-rect");
     CHECK(moved_rect.has_value());
     if (moved_rect.has_value()) CHECK(length_value(moved_rect->x) == 55.0F);
 
-    CHECK(dispatch(interpreter, operation::SetProperty{
-                          operation::SetContent{operation::EntityRef::named("status"),
-                                                "Changed"}})
+    CHECK(dispatch(interpreter,
+                   operation::SetProperty{operation::EntityRef::named("status"), "content",
+                                          "Changed"})
               .ok());
     const ir::TreeView changed = interpreter.tree();
     const ir::Entity* changed_box = row(changed, "status");
@@ -199,17 +197,17 @@ int main() {
     }
     CHECK(raw_text(document, "status-label") == "Changed");
 
-    CHECK(dispatch(interpreter, operation::SetProperty{
-                          operation::SetWidth{operation::EntityRef::named("status"),
-                                              user_length(140.0F)}})
+    CHECK(dispatch(interpreter,
+                   operation::SetProperty{operation::EntityRef::named("status"), "width",
+                                          "140"})
               .ok());
-    CHECK(dispatch(interpreter, operation::SetProperty{
-                          operation::SetHeight{operation::EntityRef::named("status"),
-                                               user_length(70.0F)}})
+    CHECK(dispatch(interpreter,
+                   operation::SetProperty{operation::EntityRef::named("status"), "height",
+                                          "70"})
               .ok());
-    CHECK(dispatch(interpreter, operation::SetProperty{
-                          operation::SetLabel{operation::EntityRef::named("status"),
-                                              "Renamed"}})
+    CHECK(dispatch(interpreter,
+                   operation::SetProperty{operation::EntityRef::named("status"), "label",
+                                          "Renamed"})
               .ok());
     const std::optional<Shape::Rect> resized_rect = raw_rect(document, "status-rect");
     CHECK(resized_rect.has_value());
@@ -229,9 +227,9 @@ int main() {
     CHECK(scaled.ok());
     CHECK(report_summary(scaled).find("box#status scaled by 2") != std::string::npos);
 
-    CHECK(dispatch(interpreter, operation::SetProperty{
-                          operation::SetFill{operation::EntityRef::named("status"),
-                                             Color{Color::RGB{0, 0, 255}}}})
+    CHECK(dispatch(interpreter,
+                   operation::SetProperty{operation::EntityRef::named("status"), "fill",
+                                          "#0000ff"})
               .ok());
     const std::optional<SVGNode> filled_group = raw_node(document, "status");
     const std::optional<SVGNode> filled_rect_node = raw_node(document, "status-rect");
@@ -241,17 +239,17 @@ int main() {
     if (filled_rect_node.has_value()) {
         CHECK(is_rgb(filled_rect_node->paint_attr.fill, 0, 0, 255));
     }
-    CHECK(dispatch(interpreter, operation::SetProperty{
-                          operation::SetClass{operation::EntityRef::named("status"),
-                                              "boxed"}})
-              .ok());
-    CHECK(dispatch(interpreter, operation::SetProperty{
-                          operation::SetOpacity{operation::EntityRef::named("status"), 0.75F}})
+    CHECK(dispatch(interpreter,
+                   operation::SetProperty{operation::EntityRef::named("status"), "class",
+                                          "boxed"})
               .ok());
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::SetTransform{
-                       operation::EntityRef::named("status"),
-                       matrix_transform(1.0, 0.0, 0.0, 1.0, 9.0, 11.0)}})
+                   operation::SetProperty{operation::EntityRef::named("status"), "opacity",
+                                          "0.75"})
+              .ok());
+    CHECK(dispatch(interpreter,
+                   operation::SetProperty{operation::EntityRef::named("status"), "transform",
+                                          "translate(9 11)"})
               .ok());
     const std::optional<SVGNode> styled_group = raw_node(document, "status");
     CHECK(styled_group.has_value());
@@ -265,10 +263,9 @@ int main() {
         CHECK(length_value(styled_group->transform_attr.transform.f) == 11.0F);
     }
 
-    const Result unsupported = dispatch(
-        interpreter,
-        operation::SetProperty{operation::SetCx{operation::EntityRef::named("status"),
-                                                Length{1.0F, Length::Unit::UserUnit}}});
+    const Result unsupported =
+        dispatch(interpreter, operation::SetProperty{
+                                  operation::EntityRef::named("status"), "cx", "1"});
     CHECK(!unsupported.ok());
     if (const auto* failure = std::get_if<ir::Failure>(&unsupported.result)) {
         CHECK(failure->plugin == "svg-editor.box");

@@ -195,86 +195,103 @@ PluginResult create_box(const operation::ExtensionOperation& extension,
     return PluginResult::translated(std::move(edits), "box#" + box->id + " created");
 }
 
-std::string attribute_name(const Set& set) {
-    return std::visit([](const auto& attribute) { return std::string{attribute.name}; }, set);
+std::string property_summary(const operation::SetProperty& property) {
+    if (property.name == "text" || property.name == "content" ||
+        property.name == "label") {
+        return "text=\"" + property.value + "\"";
+    }
+    const bool needs_quotes = property.value.empty() ||
+                              property.value.find_first_of(" \t\r\n\"\\") !=
+                                  std::string::npos;
+    return property.name + "=" +
+           (needs_quotes ? "\"" + property.value + "\"" : property.value);
 }
 
-std::string attribute_summary(const Set& set, const std::string& name) {
-    return std::visit(
-        [&](const auto& attribute) -> std::string {
-            using T = std::remove_cvref_t<decltype(attribute)>;
-            if constexpr (std::is_same_v<T, SetText> || std::is_same_v<T, SetContent>) {
-                return "text=\"" + attribute.value + "\"";
-            } else if constexpr (requires { to_text(attribute.value); }) {
-                return name + "=" + to_text(attribute.value);
-            } else {
-                return name;
-            }
-        },
-        set);
-}
-
-Set retarget(const Set& set, NodeRef target) {
-    return std::visit(
-        [&](const auto& attribute) -> Set {
-            auto changed = attribute;
-            changed.node = target;
-            return Set{changed};
-        },
-        set);
-}
-
-PluginResult interpret_set(const Intent& intent, BackendSession& session, Id group) {
-    if (!std::holds_alternative<Set>(intent)) return PluginResult::pass();
-    const Set& set = std::get<Set>(intent);
+PluginResult set_box_property(const operation::SetProperty& property,
+                              BackendSession& session, Id group) {
     const std::optional<BoxParts> box = parts(session, group);
     if (!box) return PluginResult::pass();
 
-    const std::string attribute = attribute_name(set);
     const NodeRef group_ref = SvgIdRef{box->id};
     const NodeRef rect_ref = SvgIdRef{box->id + "-rect"};
     const NodeRef label_ref = SvgIdRef{box->id + "-label"};
+    const auto refused = [&](std::string code, std::string message) {
+        return PluginResult::refused(
+            ir::Failure{std::string{plugin_id}, std::move(code), std::move(message)});
+    };
+    const auto invalid = [&](std::string_view expected) {
+        return refused("invalid-property",
+                       "cannot read '" + property.value + "' as " + property.name +
+                           ": " + std::string{expected});
+    };
+
     std::vector<TreeChangeIntent> edits;
-    if (attribute == "x" || attribute == "y" || attribute == "w" || attribute == "width" ||
-        attribute == "h" || attribute == "height") {
+    if (property.name == "x" || property.name == "y" || property.name == "w" ||
+        property.name == "width" || property.name == "h" ||
+        property.name == "height") {
         if (box->rect == no_id) {
-            return PluginResult::refused(ir::Failure{
-                std::string{plugin_id}, "missing-outline",
-                "box#" + box->id + " has no outline child"});
+            return refused("missing-outline", "box#" + box->id + " has no outline child");
         }
-        edits.push_back(retarget(set, rect_ref));
-    } else if (attribute == "text" || attribute == "content" || attribute == "label") {
+        const std::optional<LengthPercentage> value =
+            operation::parse_length(property.value);
+        if (!value) return invalid("a length");
+        if (property.name == "x") {
+            edits.push_back(Set{SetX{rect_ref, *value}});
+        } else if (property.name == "y") {
+            edits.push_back(Set{SetY{rect_ref, *value}});
+        } else if (property.name == "w" || property.name == "width") {
+            edits.push_back(Set{SetW{rect_ref, *value}});
+        } else {
+            edits.push_back(Set{SetH{rect_ref, *value}});
+        }
+    } else if (property.name == "text" || property.name == "content" ||
+               property.name == "label") {
         if (box->label == no_id) {
-            return PluginResult::refused(ir::Failure{
-                std::string{plugin_id}, "missing-label",
-                "box#" + box->id + " has no label child"});
+            return refused("missing-label", "box#" + box->id + " has no label child");
         }
-        edits.push_back(retarget(set, label_ref));
-    } else if (attribute == "fill") {
+        edits.push_back(Set{SetContent{label_ref, property.value}});
+    } else if (property.name == "fill") {
         if (box->rect == no_id) {
-            return PluginResult::refused(ir::Failure{
-                std::string{plugin_id}, "missing-outline",
-                "box#" + box->id + " has no outline child"});
+            return refused("missing-outline", "box#" + box->id + " has no outline child");
         }
-        edits.push_back(retarget(set, group_ref));
-        edits.push_back(retarget(set, rect_ref));
-    } else if (attribute == "transform" || attribute == "opacity" || attribute == "class" ||
-               attribute == "stroke" || attribute == "stroke-width") {
-        edits.push_back(retarget(set, group_ref));
+        const std::optional<Color> color = operation::parse_color(property.value);
+        if (!color) return invalid("a paint");
+        edits.push_back(Set{SetFill{group_ref, Paint{*color}}});
+        edits.push_back(Set{SetFill{rect_ref, Paint{*color}}});
+    } else if (property.name == "transform") {
+        if (property.value == "none") {
+            edits.push_back(Set{SetTransform{group_ref, Transform{}}});
+        } else {
+            const std::optional<Transform> value =
+                operation::parse_transform(property.value);
+            if (!value) return invalid("an SVG transform list or none");
+            edits.push_back(Set{SetTransform{group_ref, *value}});
+        }
+    } else if (property.name == "opacity") {
+        const std::optional<float> value = operation::parse_number(property.value);
+        if (!value) return invalid("a finite number");
+        edits.push_back(Set{SetOpacity{group_ref, *value}});
+    } else if (property.name == "class") {
+        edits.push_back(Set{SetClass{group_ref, property.value}});
+    } else if (property.name == "stroke") {
+        const std::optional<Color> color = operation::parse_color(property.value);
+        if (!color) return invalid("a paint");
+        edits.push_back(Set{SetStroke{group_ref, Paint{*color}}});
+    } else if (property.name == "stroke-width") {
+        const std::optional<LengthPercentage> value =
+            operation::parse_length(property.value);
+        if (!value) return invalid("a length");
+        edits.push_back(Set{SetStrokeWidth{group_ref, *value}});
     } else {
-        return PluginResult::refused(ir::Failure{
-            std::string{plugin_id}, "unsupported-property",
-            "box#" + box->id + " has no attribute " + attribute});
+        return refused("unsupported-property",
+                       "box#" + box->id + " has no attribute " + property.name);
     }
     return PluginResult::translated(
         std::move(edits),
-        "box#" + box->id + " updated: " + attribute_summary(set, attribute));
+        "box#" + box->id + " updated: " + property_summary(property));
 }
 
 PluginResult intercept(const Intent& intent, BackendSession& session, Id anchor) {
-    const PluginResult property = interpret_set(intent, session, anchor);
-    if (property.disposition != Disposition::Pass) return property;
-
     const std::optional<BoxParts> box = parts(session, anchor);
     if (!box) return PluginResult::pass();
     auto translated = [](TreeChangeIntent edit, std::string summary) {
@@ -374,6 +391,7 @@ SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_operations(
                              "create a box backed by a group, rect and text",
                              &parse_create_box, &create_box},
         &intercept,
+        &set_box_property,
     };
     if (!operations.add(std::move(registration))) {
         throw std::runtime_error("could not register box operations");

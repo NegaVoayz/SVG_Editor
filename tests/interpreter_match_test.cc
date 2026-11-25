@@ -197,7 +197,7 @@ int main() {
     CHECK(has_code(hidden, "missing-entity"));
 
     const Result radius =
-        dispatch(interpreter, operation::SetPluginProperty{
+        dispatch(interpreter, operation::SetProperty{
                                   operation::EntityRef::named("m"), "head-radius", "2"});
     CHECK(radius.ok());
     CHECK(report_summary(radius) == "match#m updated: head-radius=2");
@@ -206,7 +206,7 @@ int main() {
     if (resized_head.has_value()) CHECK(length_value(resized_head->r) == 2.0F);
 
     const Result length =
-        dispatch(interpreter, operation::SetPluginProperty{
+        dispatch(interpreter, operation::SetProperty{
                                   operation::EntityRef::named("m"), "body-length", "5"});
     CHECK(length.ok());
     CHECK(report_summary(length) == "match#m updated: body-length=5");
@@ -217,18 +217,36 @@ int main() {
         CHECK(length_value(resized_body->h) == 5.0F);
     }
 
-    const Result zero = dispatch(interpreter, operation::SetPluginProperty{
+    CHECK(dispatch(interpreter,
+                   operation::SetProperty{operation::EntityRef::named("m"), "class",
+                                          "enemy active"})
+              .ok());
+    CHECK(dispatch(interpreter,
+                   operation::SetProperty{operation::EntityRef::named("m"), "opacity",
+                                          "0.5"})
+              .ok());
+    const std::optional<SVGNode> styled_group = raw_node(document, "m");
+    CHECK(styled_group.has_value());
+    if (styled_group.has_value()) {
+        CHECK(styled_group->identity_attr.class_ == "enemy active");
+        CHECK(styled_group->paint_attr.opacity.has_value());
+        if (styled_group->paint_attr.opacity) {
+            CHECK(*styled_group->paint_attr.opacity == 0.5F);
+        }
+    }
+
+    const Result zero = dispatch(interpreter, operation::SetProperty{
                                                operation::EntityRef::named("m"),
                                                "head-radius", "0"});
     CHECK(!zero.ok());
     CHECK(has_code(zero, "invalid-size"));
-    const Result bad_value = dispatch(interpreter, operation::SetPluginProperty{
+    const Result bad_value = dispatch(interpreter, operation::SetProperty{
                                                      operation::EntityRef::named("m"),
                                                      "body-length", "wide"});
     CHECK(!bad_value.ok());
     CHECK(has_code(bad_value, "invalid-size"));
     const Result unsupported =
-        dispatch(interpreter, operation::SetPluginProperty{
+        dispatch(interpreter, operation::SetProperty{
                                   operation::EntityRef::named("m"), "colour", "red"});
     CHECK(!unsupported.ok());
     CHECK(has_code(unsupported, "unsupported-property"));

@@ -131,129 +131,14 @@ struct Back {
     EntityRef node;
 };
 
-#define SVG_EDITOR_LENGTH_SET(NAME, SPELLING)              \
-    struct NAME {                                          \
-        static constexpr std::string_view name = SPELLING; \
-        EntityRef node;                                    \
-        LengthPercentage value;                            \
-    }
-
-SVG_EDITOR_LENGTH_SET(SetX, "x");
-SVG_EDITOR_LENGTH_SET(SetY, "y");
-SVG_EDITOR_LENGTH_SET(SetW, "w");
-SVG_EDITOR_LENGTH_SET(SetH, "h");
-SVG_EDITOR_LENGTH_SET(SetCx, "cx");
-SVG_EDITOR_LENGTH_SET(SetCy, "cy");
-SVG_EDITOR_LENGTH_SET(SetR, "r");
-SVG_EDITOR_LENGTH_SET(SetRx, "rx");
-SVG_EDITOR_LENGTH_SET(SetRy, "ry");
-SVG_EDITOR_LENGTH_SET(SetX1, "x1");
-SVG_EDITOR_LENGTH_SET(SetY1, "y1");
-SVG_EDITOR_LENGTH_SET(SetX2, "x2");
-SVG_EDITOR_LENGTH_SET(SetY2, "y2");
-SVG_EDITOR_LENGTH_SET(SetDx, "dx");
-SVG_EDITOR_LENGTH_SET(SetDy, "dy");
-SVG_EDITOR_LENGTH_SET(SetStrokeWidth, "stroke-width");
-SVG_EDITOR_LENGTH_SET(SetWidth, "width");
-SVG_EDITOR_LENGTH_SET(SetHeight, "height");
-SVG_EDITOR_LENGTH_SET(SetStartOffset, "startOffset");
-SVG_EDITOR_LENGTH_SET(SetFontSize, "font-size");
-
-#undef SVG_EDITOR_LENGTH_SET
-
-struct SetXmlns {
-    static constexpr std::string_view name = "xmlns";
-    EntityRef node;
-    std::string value;
-};
-
-struct SetViewBox {
-    static constexpr std::string_view name = "viewBox";
-    EntityRef node;
-    Container::ViewBox value;
-};
-
-struct SetTextAnchor {
-    static constexpr std::string_view name = "text-anchor";
-    EntityRef node;
-    Text::Anchor value;
-};
-
-struct SetClass {
-    static constexpr std::string_view name = "class";
-    EntityRef node;
-    std::string value;
-};
-
-struct SetFill {
-    static constexpr std::string_view name = "fill";
-    EntityRef node;
-    Paint value;
-};
-
-struct SetStroke {
-    static constexpr std::string_view name = "stroke";
-    EntityRef node;
-    Paint value;
-};
-
-struct SetOpacity {
-    static constexpr std::string_view name = "opacity";
-    EntityRef node;
-    float value;
-};
-
-struct SetTransform {
-    static constexpr std::string_view name = "transform";
-    EntityRef node;
-    Transform value;
-};
-
-struct SetHref {
-    static constexpr std::string_view name = "href";
-    EntityRef node;
-    std::string value;
-};
-
-struct SetText {
-    static constexpr std::string_view name = "text";
-    EntityRef node;
-    std::string value;
-};
-
-struct SetContent {
-    static constexpr std::string_view name = "content";
-    EntityRef node;
-    std::string value;
-};
-
-struct SetLabel {
-    static constexpr std::string_view name = "label";
-    EntityRef node;
-    std::string value;
-};
-
-struct SetPoints {
-    static constexpr std::string_view name = "points";
-    EntityRef node;
-    std::vector<Shape::Point> value;
-};
-
-// Core attributes have typed alternatives above. A name outside that table is preserved as
-// plugin-owned text so the operation plugin for the target's frontend type can parse and
-// translate it. Standard entities still answer an unclaimed property with a typed failure.
-struct SetPluginProperty {
+// A property is deliberately not classified by the front end. The tag and its spelling
+// travel together to the interpreter, which offers the assignment to the target type's
+// plugin before parsing any core attribute syntax itself.
+struct SetProperty {
     EntityRef node;
     std::string name;
     std::string value;
 };
-
-using SetProperty =
-    std::variant<SetX, SetY, SetW, SetH, SetCx, SetCy, SetR, SetRx, SetRy, SetX1, SetY1,
-                 SetX2, SetY2, SetDx, SetDy, SetStrokeWidth, SetWidth, SetHeight,
-                 SetStartOffset, SetFontSize, SetXmlns, SetViewBox, SetTextAnchor, SetClass,
-                 SetFill, SetStroke, SetOpacity, SetTransform, SetHref, SetText, SetContent,
-                 SetLabel, SetPoints>;
 
 struct Undo {};
 struct Redo {};
@@ -306,7 +191,7 @@ struct ExtensionOperation {
 
 using Operation =
     std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, SetProperty,
-                 SetPluginProperty, Undo, Redo, Checkout, SetCanvas, Init, ShowTree, Show,
-                 ShowHistory, Zoom, Read, Save, ExtensionOperation>;
+                 Undo, Redo, Checkout, SetCanvas, Init, ShowTree, Show, ShowHistory, Zoom,
+                 Read, Save, ExtensionOperation>;
 
 }  // namespace svg_editor::operation

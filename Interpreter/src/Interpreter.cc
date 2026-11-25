@@ -13,6 +13,7 @@
 #include "Document.hh"
 #include "ElementName.hh"
 #include "Exhaustive.hh"
+#include "OperationValues.hh"
 
 namespace svg_editor::interpreter {
 
@@ -726,80 +727,7 @@ std::optional<Intent> Interpreter::translate_operation(const operation::Operatio
                 const std::optional<NodeRef> node = backend_ref(value.node);
                 return node ? std::optional<Intent>{Intent{Back{*node}}} : std::nullopt;
             } else if constexpr (std::is_same_v<T, operation::SetProperty>) {
-                return std::visit(
-                    [this](const auto& attribute) -> std::optional<Intent> {
-                        const std::optional<NodeRef> node = backend_ref(attribute.node);
-                        if (!node) return std::nullopt;
-                        using A = std::remove_cvref_t<decltype(attribute)>;
-                        if constexpr (std::is_same_v<A, operation::SetX>) {
-                            return Intent{Set{SetX{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetY>) {
-                            return Intent{Set{SetY{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetW>) {
-                            return Intent{Set{SetW{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetH>) {
-                            return Intent{Set{SetH{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetCx>) {
-                            return Intent{Set{SetCx{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetCy>) {
-                            return Intent{Set{SetCy{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetR>) {
-                            return Intent{Set{SetR{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetRx>) {
-                            return Intent{Set{SetRx{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetRy>) {
-                            return Intent{Set{SetRy{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetX1>) {
-                            return Intent{Set{SetX1{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetY1>) {
-                            return Intent{Set{SetY1{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetX2>) {
-                            return Intent{Set{SetX2{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetY2>) {
-                            return Intent{Set{SetY2{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetDx>) {
-                            return Intent{Set{SetDx{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetDy>) {
-                            return Intent{Set{SetDy{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetStrokeWidth>) {
-                            return Intent{Set{SetStrokeWidth{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetWidth>) {
-                            return Intent{Set{SetWidth{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetHeight>) {
-                            return Intent{Set{SetHeight{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetStartOffset>) {
-                            return Intent{Set{SetStartOffset{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetFontSize>) {
-                            return Intent{Set{SetFontSize{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetXmlns>) {
-                            return Intent{Set{SetXmlns{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetViewBox>) {
-                            return Intent{Set{SetViewBox{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetTextAnchor>) {
-                            return Intent{Set{SetTextAnchor{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetClass>) {
-                            return Intent{Set{SetClass{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetFill>) {
-                            return Intent{Set{SetFill{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetStroke>) {
-                            return Intent{Set{SetStroke{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetOpacity>) {
-                            return Intent{Set{SetOpacity{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetTransform>) {
-                            return Intent{Set{SetTransform{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetHref>) {
-                            return Intent{Set{SetHref{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetText>) {
-                            return Intent{Set{SetText{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetContent>) {
-                            return Intent{Set{SetContent{*node, attribute.value}}};
-                        } else if constexpr (std::is_same_v<A, operation::SetLabel>) {
-                            return Intent{Set{SetContent{*node, attribute.value}}};
-                        } else {
-                            return Intent{Set{SetPoints{*node, attribute.value}}};
-                        }
-                    },
-                    value);
+                return std::nullopt;
             } else if constexpr (std::is_same_v<T, operation::Undo>) {
                 return Intent{Undo{}};
             } else if constexpr (std::is_same_v<T, operation::Redo>) {
@@ -832,8 +760,8 @@ std::optional<Intent> Interpreter::translate_operation(const operation::Operatio
 }
 
 Result Interpreter::dispatch(const operation::Operation& operation) {
-    if (const auto* property = std::get_if<operation::SetPluginProperty>(&operation)) {
-        return dispatch_plugin_property(*property);
+    if (const auto* property = std::get_if<operation::SetProperty>(&operation)) {
+        return dispatch_property(*property);
     }
 
     if (const auto* extension = std::get_if<operation::ExtensionOperation>(&operation)) {
@@ -871,7 +799,7 @@ Result Interpreter::dispatch(const operation::Operation& operation) {
     return dispatch_intent(*intent);
 }
 
-Result Interpreter::dispatch_plugin_property(const operation::SetPluginProperty& property) {
+Result Interpreter::dispatch_property(const operation::SetProperty& property) {
     const ProjectionIndex visibility = build_index();
     const std::optional<Id> anchor = visible_node(visibility, property.node);
     if (!anchor) {
@@ -904,9 +832,136 @@ Result Interpreter::dispatch_plugin_property(const operation::SetPluginProperty&
                                       "plugin property translation failed"}};
         }
     }
-    return Result{ir::ResultKind::Unknown,
-                  ir::Failure{"", "unknown-attribute",
-                              "unknown attribute: " + quote_if_needed(property.name)}};
+    const std::optional<NodeRef> node = backend_ref(property.node);
+    if (!node) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "missing-entity",
+                                  "no such shape: " + quote_if_needed(property.node.id)}};
+    }
+    const std::expected<Intent, ir::Failure> intent =
+        translate_core_property(property, *node);
+    if (!intent) return Result{ir::ResultKind::Change, intent.error()};
+    return dispatch_intent(*intent);
+}
+
+std::expected<Intent, ir::Failure> Interpreter::translate_core_property(
+    const operation::SetProperty& property, const NodeRef& node) const {
+    const auto invalid = [&](std::string_view expected) {
+        return ir::Failure{
+            ir::ResultKind::Change, "", "invalid-value",
+            "cannot read '" + property.value + "' as " + property.name + ": " +
+                std::string{expected}};
+    };
+
+    if (property.name == "x" || property.name == "y" || property.name == "w" ||
+        property.name == "h" || property.name == "cx" || property.name == "cy" ||
+        property.name == "r" || property.name == "rx" || property.name == "ry" ||
+        property.name == "x1" || property.name == "y1" || property.name == "x2" ||
+        property.name == "y2" || property.name == "dx" || property.name == "dy" ||
+        property.name == "stroke-width" || property.name == "width" ||
+        property.name == "height" || property.name == "startOffset" ||
+        property.name == "font-size") {
+        const std::optional<LengthPercentage> value =
+            operation::parse_length(property.value);
+        if (!value) {
+            return std::unexpected(
+                invalid("a finite number with an SVG unit or a percentage"));
+        }
+        if (property.name == "x") return Intent{Set{SetX{node, *value}}};
+        if (property.name == "y") return Intent{Set{SetY{node, *value}}};
+        if (property.name == "w") return Intent{Set{SetW{node, *value}}};
+        if (property.name == "h") return Intent{Set{SetH{node, *value}}};
+        if (property.name == "cx") return Intent{Set{SetCx{node, *value}}};
+        if (property.name == "cy") return Intent{Set{SetCy{node, *value}}};
+        if (property.name == "r") return Intent{Set{SetR{node, *value}}};
+        if (property.name == "rx") return Intent{Set{SetRx{node, *value}}};
+        if (property.name == "ry") return Intent{Set{SetRy{node, *value}}};
+        if (property.name == "x1") return Intent{Set{SetX1{node, *value}}};
+        if (property.name == "y1") return Intent{Set{SetY1{node, *value}}};
+        if (property.name == "x2") return Intent{Set{SetX2{node, *value}}};
+        if (property.name == "y2") return Intent{Set{SetY2{node, *value}}};
+        if (property.name == "dx") return Intent{Set{SetDx{node, *value}}};
+        if (property.name == "dy") return Intent{Set{SetDy{node, *value}}};
+        if (property.name == "stroke-width") {
+            return Intent{Set{SetStrokeWidth{node, *value}}};
+        }
+        if (property.name == "width") return Intent{Set{SetWidth{node, *value}}};
+        if (property.name == "height") return Intent{Set{SetHeight{node, *value}}};
+        if (property.name == "startOffset") {
+            return Intent{Set{SetStartOffset{node, *value}}};
+        }
+        return Intent{Set{SetFontSize{node, *value}}};
+    }
+
+    if (property.name == "xmlns") return Intent{Set{SetXmlns{node, property.value}}};
+    if (property.name == "class") return Intent{Set{SetClass{node, property.value}}};
+    if (property.name == "href") return Intent{Set{SetHref{node, property.value}}};
+    if (property.name == "text") return Intent{Set{SetText{node, property.value}}};
+    if (property.name == "content" || property.name == "label") {
+        return Intent{Set{SetContent{node, property.value}}};
+    }
+
+    if (property.name == "fill" || property.name == "stroke") {
+        const std::optional<Color> value = operation::parse_color(property.value);
+        if (!value) {
+            return std::unexpected(
+                invalid("#rgb, #rrggbb, rgb(r,g,b), a named colour, none or currentColor"));
+        }
+        if (property.name == "fill") {
+            return Intent{Set{SetFill{node, Paint{*value}}}};
+        }
+        return Intent{Set{SetStroke{node, Paint{*value}}}};
+    }
+
+    if (property.name == "opacity") {
+        const std::optional<float> value = operation::parse_number(property.value);
+        if (!value) return std::unexpected(invalid("a finite number"));
+        return Intent{Set{SetOpacity{node, *value}}};
+    }
+
+    if (property.name == "transform") {
+        if (property.value == "none") {
+            return Intent{Set{SetTransform{node, Transform{}}}};
+        }
+        const std::optional<Transform> value =
+            operation::parse_transform(property.value);
+        if (!value) return std::unexpected(invalid("an SVG transform list or none"));
+        return Intent{Set{SetTransform{node, *value}}};
+    }
+
+    if (property.name == "viewBox") {
+        const std::optional<Container::ViewBox> value =
+            operation::parse_view_box(property.value);
+        if (!value) {
+            return std::unexpected(ir::Failure{
+                ir::ResultKind::Change, "", "invalid-value",
+                "cannot read '" + property.value +
+                    "' as a viewBox: four finite numbers, with a non-negative width and height"});
+        }
+        return Intent{Set{SetViewBox{node, *value}}};
+    }
+
+    if (property.name == "text-anchor") {
+        const std::optional<Text::Anchor> value =
+            operation::parse_text_anchor(property.value);
+        if (!value) return std::unexpected(invalid("start, middle or end"));
+        return Intent{Set{SetTextAnchor{node, *value}}};
+    }
+
+    if (property.name == "points") {
+        const std::optional<std::vector<Shape::Point>> value =
+            operation::parse_points(property.value);
+        if (!value) {
+            return std::unexpected(ir::Failure{
+                ir::ResultKind::Change, "", "invalid-value",
+                "a polygon needs at least three coordinate pairs"});
+        }
+        return Intent{Set{SetPoints{node, *value}}};
+    }
+
+    return std::unexpected(ir::Failure{
+        ir::ResultKind::Change, "", "unknown-attribute",
+        "unknown attribute: " + quote_if_needed(property.name)});
 }
 
 Result Interpreter::dispatch_plugin_result(const PluginResult& result) {
@@ -1299,6 +1354,9 @@ std::optional<Id> Interpreter::visible_node(const ProjectionIndex& index,
                                             const operation::EntityRef& reference) {
     if (reference.is_root()) {
         return document_.has_document() ? std::optional<Id>{document_.root()} : std::nullopt;
+    }
+    if (reference.id == "svg" && document_.has_document()) {
+        return document_.root();
     }
     for (const IndexedEntity& entry : index.nodes) {
         if (!entry.hidden && entry.entity.id == reference.id) return entry.node;

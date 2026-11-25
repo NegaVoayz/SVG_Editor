@@ -2,7 +2,7 @@
 
 #include "Syntax.hh"
 
-// The reader of `set`, which lives with the attributes it looks up: the name of an
-// attribute decides the value's syntax, so the table here is also the list of words a
-// `set` line may name.
+// The reader of `set`. It only checks the command shape and forwards the property tag and
+// value; the interpreter resolves the target and the target plugin or core translator
+// decides what the value means.
 Request parse_set(const Words& words);

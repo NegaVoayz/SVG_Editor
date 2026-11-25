@@ -92,12 +92,12 @@ struct PluginResult {
 using InterceptFunction = PluginResult (*)(const Intent& intent, BackendSession& session,
                                            Id anchor);
 
-// A plugin-owned setter receives the unresolved-name operation after the interpreter has
-// resolved its frontend entity to a durable backend anchor. The plugin parses the text
-// according to its own schema and returns backend edits, a refusal, or a report.
+// Every frontend property assignment reaches this hook before core attribute parsing. The
+// interpreter has already resolved the frontend entity to a durable backend anchor. The
+// plugin decides whether the tag belongs to its virtual type and returns backend edits, a
+// refusal, a report, or Pass to let the core property translator handle it.
 using PropertyFunction =
-    PluginResult (*)(const operation::SetPluginProperty& property, BackendSession& session,
-                     Id anchor);
+    PluginResult (*)(const operation::SetProperty& property, BackendSession& session, Id anchor);
 
 struct ParsedOperationView {
     std::string_view phrase;
