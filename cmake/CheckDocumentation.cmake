@@ -115,13 +115,15 @@ foreach(document IN LISTS required)
         revisions "${prose}")
     foreach(revision IN LISTS revisions)
         execute_process(
-            COMMAND git -C "${SOURCE_DIR}" cat-file -e "${revision}^{commit}"
+            COMMAND "${CMAKE_COMMAND}" -E env --unset=GIT_CONFIG_COUNT
+                git -C "${SOURCE_DIR}" rev-parse --verify --quiet "${revision}^{commit}"
             RESULT_VARIABLE revision_status
-            OUTPUT_QUIET
-            ERROR_QUIET)
+            OUTPUT_VARIABLE resolved_revision
+            ERROR_VARIABLE revision_error)
         if(NOT revision_status EQUAL 0)
             message(FATAL_ERROR
-                "documentation: ${document} names unknown commit '${revision}'")
+                "documentation: ${document} names unknown commit '${revision}'"
+                " (git status ${revision_status}: ${revision_error})")
         endif()
     endforeach()
 endforeach()
@@ -228,7 +230,8 @@ expect_cli("short polygon read"
     "invalid value \"0,0 10,0\" for points on <polygon>")
 
 execute_process(
-    COMMAND git -C "${SOURCE_DIR}" rev-list --count HEAD
+    COMMAND "${CMAKE_COMMAND}" -E env --unset=GIT_CONFIG_COUNT
+        git -C "${SOURCE_DIR}" rev-list --count HEAD
     OUTPUT_VARIABLE measured_commits
     OUTPUT_STRIP_TRAILING_WHITESPACE
     RESULT_VARIABLE git_status)
