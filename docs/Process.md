@@ -31,6 +31,41 @@ plugin ABI, executable-adjacent DLL loader, guarded `PluginSession`, dynamic hel
 `stats` plugin. Batch steps see earlier staged SVG ids, but still publish one MVCCHive
 commit and one history entry. Plugins never receive the raw hive.
 
+  ## Frontend IR and interpreter-layer refactor
+
+  The 2026-11-25 refactor separated the frontend from the backend vocabulary:
+
+  ```text
+  Ui -> Interpreter -> Planner -> Editor / FileSystem / Model
+  ```
+
+  `Ir` is now the frontend data target and `Operation` is the separate frontend action
+  target. The backend `Protocol` remains internal to the interpreter/Planner boundary.
+  Ui consumes only IR entities, views, reports, and failures; it no longer renders model
+  node payloads or backend outcomes.
+
+  Plugins can now register data projections and operations independently of command
+  callbacks. A projection maps one durable backend anchor to a namespaced frontend type
+  and hides owned backend children. An operation plugin can parse a new exact phrase and
+  intercept core operations for its type. Plugin answers are `Pass`, `Translate`,
+  `Refuse`, or `Report`; translated backend batches commit atomically.
+
+  The previous core box implementation moved to `Plugins/Box`. The backend representation
+  remains a marked group, rectangle, and text, while the frontend exposes one virtual box.
+  The box demonstrates the full split: data projection, extension create syntax, core
+  operation mapping, typed plugin failures, history reprojection, and SVG round trips.
+
+  Command plugins also moved to the frontend-facing API. Their session reads IR entities
+  and submits frontend operations. This changed the plugin ABI to version `3`; existing
+  plugins that used backend intents, handles, payloads, or outcomes are intentionally
+  rejected until migrated.
+
+  The refactor followed the same review sequence as the earlier work: characterize the
+  existing box path, split the frontend protocol, move box behavior to a plugin, add
+  registration and projection tests, exercise the box through the complete core
+  operation matrix, and run the full build and CTest suite. Each logical stage was
+  committed separately.
+
 ## Change method
 
 Each issue followed the same loop:

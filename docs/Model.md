@@ -88,7 +88,8 @@ new alternative cannot silently pass through a conversion it has not defined.
 `std::optional<LengthPercentage>` remains appropriate for temporary arithmetic that can
 fail, such as adding incompatible unit systems. It is not the storage representation for
 an SVG field. This keeps `Length`, `Percentage`, and `Unset` distinct throughout Model,
-Protocol, Editor, FileSystem, and Ui rather than collapsing them into a nullable union.
+the backend Protocol, Editor, FileSystem, and the frontend IR rather than collapsing
+them into a nullable union.
 
 ## The canvas, and the checkpoints
 
@@ -462,8 +463,9 @@ path is checked rather than only relying on the fixture's current attributes.
 
 ## What is not there yet
 
-- the element kinds the Editor can create are five shapes, a text, a group and a box.
-  A box is a group marked with `data-kind="box"` plus derived outline and label children.
+- the element kinds the Editor creates include five shapes, text, and groups. A box is a
+  frontend type projected by `Plugins/Box`; its backend anchor is a group marked with
+  `data-kind="box"` plus owned outline and label children.
   The model has no `path` at all; a `defs`, `symbol` or `switch` can arrive from a file.
 - the strict SVG subset has no path data, gradients or other paint-server definitions,
   style sheets, alpha channels, masks or filters. A file using them is refused

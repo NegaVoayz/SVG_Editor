@@ -1,12 +1,14 @@
 # SVG Editor
 
 An SVG editor built as a small pipeline: the text front end parses an instruction
-into a typed intent, and the Planner decides what it means. Model serves views, the
-Editor serves tree edits, and FileSystem serves file and context operations. The
+into a frontend operation, the interpreter projects data and translates that operation,
+and the Planner decides what backend work it means. Model serves views, the Editor serves
+tree edits, and FileSystem serves file and context operations. The
 design is split by role: [Structure.md](Structure.md) is the overview and dependency map,
 [Pipeline.md](Pipeline.md) covers the vocabulary and command path, and
 [Model.md](Model.md) covers the tree, history and storage costs.
-[Plugins.md](Plugins.md) defines the runtime DLL command ABI and loading rules. The submission record is
+[Plugins.md](Plugins.md) defines the frontend IR, interpreter plugins, and runtime DLL ABI
+and loading rules. The submission record is
 split across [Process.md](Process.md), [QualityAssurance.md](QualityAssurance.md), and
 [Consistency.md](Consistency.md); [Submission.md](Submission.md) defines how the tagged
 archive is published and built.
@@ -51,7 +53,7 @@ cmake --preset default \
   -DSVG_EDITOR_TINYXML2_TAG=11.0.0
 ```
 
-The normal build also creates `Ui/plugins/stats.dll` beside the executable. Plugin
+The normal build also creates `Ui/plugins/stats.dll` and `Ui/plugins/box.dll` beside the executable. Plugin
 modules must be built with the same C++ toolchain as the host.
 
 ## Running
@@ -130,12 +132,14 @@ The instructions are:
 | `save [file.svg]`                               | write it, where it was read from by default                |
 | `help` / `exit`                                 | show the command list / leave the editor                   |
 
-`stats` is a plugin command. The CLI tokenizes a line once, resolves built-in words
-first, and otherwise asks the automatically loaded plugin registry. Plugins placed in the
-directory next to `svg-editor.exe` appear in `help`; malformed DLLs and duplicate names
-produce warnings without preventing the editor or other plugins from running. See
-[Plugins.md](Plugins.md) for the ABI, registration function, guarded session and atomic
-batch rules.
+`stats` is a command plugin and `box` is a combined data/operation plugin. The CLI
+tokenizes a line once, checks registered multi-word operation phrases such as
+`create box`, then resolves built-in words, and otherwise asks the automatically loaded
+command registry. Plugins placed in the directory next to `svg-editor.exe` appear in
+`help`; malformed DLLs and invalid registrations produce warnings without preventing the
+editor or other plugins from running. `SVG_EDITOR_PLUGINS_DIR` overrides the directory,
+which is useful for checking behavior with no plugins. See [Plugins.md](Plugins.md) for
+the ABI, IR session, registration rules, and projections.
 
 Every `create` also takes `in <gid>`, which is where the element goes: without it, the
 element is the last child of the root. A node is named by its SVG id; `/` or `svg` names
@@ -143,16 +147,17 @@ the root. `svg` is reserved for the root: `create` and `group` refuse it as an i
 `read` renames a non-root element that carries it, printing a warning with the new id.
 The hive's internal handle is not part of the command language.
 
-A box is one instruction and one history entry even though it writes three elements:
-`status-rect` and `status-label` are derived children of `g#status`. The group is saved
-with `data-kind="box"`, so reading the file restores the same editable box. `tree` and
-`show` print the marker as `g#status (box)`. Setting the box's fill updates its outline,
-and setting its `text` updates its label, in the same commit. A marked composite cannot
-be ungrouped: `ungroup status` is refused as `cannot ungroup composite shape: status`.
-A collision with either derived id is refused before the box writes anything.
-If a file marks a group as a box but omits its label child, editing the box's text is
-refused as `error: composite g#<id> has no label child` rather than reporting that
-`content` is an unknown attribute.
+A box is a virtual frontend entity supplied by `box.dll`. It is one instruction and one
+history entry even though the backend stores three ordinary elements. `status-rect` and
+`status-label` are owned children of `g#status`, which carries `data-kind="box"`.
+`tree` and `show` expose one `box#status` entity and hide those backend children.
+Reading an SVG reconstructs the same virtual box without interpreter-maintained identity
+state. Setting the box's fill updates its group and outline together, while `x`, `y`,
+`width`, `height`, `text`, `content`, and `label` edit the outline or label. A box cannot
+be ungrouped and unsupported properties return typed plugin errors. If the label child is
+missing, a text edit is refused by the plugin rather than falling through to a backend
+selector error. Without `box.dll`, a marked group is just an ordinary `g` with visible
+children and its `data-kind` property.
 
 ### Polygon elements
 
@@ -329,24 +334,28 @@ the accepted syntax. The root keeps its `xmlns` and `viewBox`; text elements kee
 | ------------------- | ------------------- | ---------------------------------- |
 | `SvgEditor::Model`  | `Model/`            | MVCCHive                           |
 | `SvgEditor::FileSystem` | `FileSystem/`   | Model, Protocol, tinyxml2          |
-| `SvgEditor::Protocol`   | `Protocol/`     | Model (for the values)             |
+| `SvgEditor::Protocol`   | `Protocol/`     | Model; backend-only vocabulary     |
+| `SvgEditor::Ir`         | `Ir/`           | Model values; frontend data protocol |
+| `SvgEditor::Operation`  | `Operation/`    | Ir; frontend operation protocol    |
 | `SvgEditor::Editor` | `Editor/`           | Model, Protocol                    |
 | `SvgEditor::Planner`| `Planner/`          | Model, Editor, FileSystem, Protocol |
-| `SvgEditor::Plugin` | `Plugin/`           | PluginApi, Planner                 |
-| `SvgEditor::PluginApi` | `Plugin/`        | Protocol, Model (headers only)     |
-| `SvgEditor::Ui`     | `Ui/`               | Protocol, Model                    |
-| `Cli`               | `Ui/`               | Ui, Planner, Model, FileSystem     |
+| `SvgEditor::Interpreter` | `Interpreter/` | Ir, Operation, Planner             |
+| `SvgEditor::Plugin` | `Plugin/`           | PluginApi, Interpreter             |
+| `SvgEditor::PluginApi` | `Plugin/`        | Ir, Operation, Interpreter API     |
+| `SvgEditor::Ui`     | `Ui/`               | Ir, Operation, Interpreter         |
+| `Cli`               | `Ui/`               | Ui, Interpreter, Plugin, Model, FileSystem |
 
 `Ui/` holds the text front end: the instruction syntax, the value syntax, the explicit
 core-command registry, and a library that a test can link. Each basic verb registers from
 its own module, while `create` and `set` keep their nested syntax tables. `Cli` is the small
 executable around it and the composition root: it owns the document, constructs Editor and
-FileSystem, and gives all three to the Planner. What it must not do is decide what an
-instruction means.
+FileSystem, gives Planner to the Interpreter, and loads plugins into both the command and
+interpreter registries. What it must not do is decide what an instruction means.
 
-The CLI links `SvgEditor::Plugin`, which loads command DLLs from the executable-adjacent
-`plugins` directory and exposes only a guarded `PluginSession` to them. The plugin API is
-header-only so a command DLL does not need host imports.
+The CLI links `SvgEditor::Plugin`, which loads DLLs from the executable-adjacent `plugins`
+directory. Command callbacks receive an IR-only `PluginSession`; data callbacks receive a
+guarded backend projection session; operation callbacks translate frontend operations into
+backend intents. The plugin API is header-only so a plugin does not need host imports.
 
 Only `Model/` may *use* MVCCHive: its transactions, commit ids and virtual ids are
 Model's business, and an edit or a read from any other module goes through Model's

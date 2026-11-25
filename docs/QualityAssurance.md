@@ -7,27 +7,28 @@ and documentation checks. A change is complete only when all four agree.
 
 | layer | what it proves | representative targets |
 | --- | --- | --- |
-| Compile-time structure | every closed variant has a route or renderer; missing payload, attribute, or intent cases fail the build with `-Werror` or `/WX` | `static_assert` sites in Protocol, Model, Editor, FileSystem and Ui |
-| Unit tests | value parsing, geometry, transforms, tree storage, history storage, rendering and SVG round trips | `document`, `geometry`, `transform_matrix`, `rendering`, `svg_io`, `file_system` |
-| Integration tests | typed intentions reach the owning module and preserve atomicity | `pipeline`, `create_atomicity`, `transaction_atomicity`, `plugin_batch` |
-| Command/plugin tests | compiled core registration, DLL discovery, ABI checks, registration policy, guarded session and runtime failures | `core_commands`, `plugin_runtime` |
+| Compile-time structure | every closed backend variant has a route or renderer; missing payload, attribute, or intent cases fail the build with `-Werror` or `/WX` | `static_assert` sites in Protocol, Model, Editor, FileSystem and Ui |
+| Unit tests | IR schema/value validation, operation parsing, generic IR rendering, value parsing, geometry, transforms, storage, history and SVG round trips | `ir`, `interpreter`, `rendering`, `svg_io`, `file_system` |
+| Integration tests | frontend operations reach the interpreter, plugins translate them, and backend edits preserve atomicity | `pipeline`, `create_atomicity`, `transaction_atomicity`, `plugin_batch`, `interpreter_box` |
+| Command/plugin tests | compiled core registration, DLL discovery, ABI checks, staged registration failure policy, duplicate precedence, IR command sessions and runtime failures | `core_commands`, `plugin_runtime` |
 | CLI tests | documented command chains, exact structured output, refusals, files and exit behavior | the `cli_*` registrations in CTest |
-| Architecture checks | MVCCHive stays in Model and tinyxml2 stays in FileSystem | `layering` |
+| Architecture checks | MVCCHive stays in Model, tinyxml2 stays in FileSystem, and box-specific behavior stays in its plugin and generic tests | `layering` |
 | Documentation checks | links, paths, SHAs, recorded metrics and selected command transcripts stay current | `consistency` |
 
 The test suite includes positive and negative paths. Examples include invalid polygon
-point counts, opacity outside `[0,1]`, malformed marked boxes, failed SVG replacement,
-empty transactions, duplicate ids, invalid units, transformed-container movement, history
-checkout, and save/read round trips.
+point counts, opacity outside `[0,1]`, incomplete projected boxes, unsupported box
+properties, failed SVG replacement, empty transactions, duplicate ids, invalid units,
+transformed-container movement, hidden-member targeting, history checkout, and save/read
+round trips.
 
 ## Measured snapshot
 
 | metric | recorded value |
 | --- | ---: |
-| Source commits at the validated snapshot | 175 |
-| CTest registrations | 135 |
-| static_assert occurrences | 68 |
-| source files containing static_assert | 22 |
+| Source commits at the validated snapshot | 183 |
+| CTest registrations | 141 |
+| static_assert occurrences | 61 |
+| source files containing static_assert | 21 |
 
 The `consistency` test recomputes these values. A mismatch fails the suite so the recorded
 facts cannot silently drift.
@@ -63,6 +64,9 @@ the project.
 
 - Do not commit with compiler warnings; warnings are errors for project sources.
 - Do not accept a new user-facing command without parser, rendering and CLI coverage.
+- Do not accept a new frontend type without IR projection and schema validation.
+- Do not accept a new operation plugin without pass/refuse/translate/report coverage and
+  an atomic batch failure case.
 - Do not accept a tree edit without an undo/redo atomicity check for the affected verb.
 - Do not accept an SVG subset change without reader and writer round-trip coverage.
 - Do not weaken exhaustive dispatch or compile-time assertions to make a new case build.

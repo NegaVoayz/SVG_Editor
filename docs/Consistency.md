@@ -11,10 +11,10 @@ test index:
 
 | metric | recorded value |
 | --- | ---: |
-| Source commits at the validated snapshot | 178 |
-| CTest registrations | 135 |
-| static_assert occurrences | 68 |
-| source files containing static_assert | 22 |
+| Source commits at the validated snapshot | 183 |
+| CTest registrations | 141 |
+| static_assert occurrences | 61 |
+| source files containing static_assert | 21 |
 
 ## What is checked
 
@@ -26,8 +26,8 @@ test index:
 6. Every hexadecimal source revision named in the documentation resolves to a commit.
 7. Recorded commit, test, and compile-time-assertion counts match fresh measurements.
 8. Representative documented CLI transcripts are executed against the built CLI and
-   matched as substrings. These cover polygons, escaped text, box reuse, zoom, and
-   malformed-composite diagnostics. A CLI that cannot be launched is reported as an
+   matched as substrings. These cover polygons, escaped text, the plugin-backed box,
+   zoom, and incomplete-box diagnostics. A CLI that cannot be launched is reported as an
    environment failure, separately from a transcript mismatch.
 
 ## Why this exists
