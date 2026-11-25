@@ -8,6 +8,9 @@ target_link_libraries(pipeline_test PRIVATE SvgEditor::Planner SvgEditor::Warnin
 target_compile_definitions(pipeline_test PRIVATE SVG_EDITOR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME pipeline COMMAND pipeline_test)
 
+set(EMPTY_PLUGIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/empty-plugins")
+file(MAKE_DIRECTORY "${EMPTY_PLUGIN_DIR}")
+
 # The front-end vocabulary is the list under test, so every create kind is parsed and
 # dispatched through the real pipeline and must advance exactly one history position.
 add_executable(create_atomicity_test create_atomicity_test.cc)
@@ -33,6 +36,19 @@ target_link_libraries(plugin_batch_test PRIVATE
     SvgEditor::Planner
     SvgEditor::Warnings)
 add_test(NAME plugin_batch COMMAND plugin_batch_test)
+
+# The box is an integration test for the full interpreter path: frontend operation,
+# plugin translation, one backend transaction, IR projection, and round-trip rebuild.
+add_executable(interpreter_box_test interpreter_box_test.cc)
+target_compile_definitions(interpreter_box_test PRIVATE
+    SVG_EDITOR_BOX_PLUGIN_DIR="$<TARGET_FILE_DIR:SvgEditorBoxPlugin>"
+    SVG_EDITOR_BOX_TEST_FILE="${CMAKE_CURRENT_BINARY_DIR}/interpreter_box.svg")
+target_link_libraries(interpreter_box_test PRIVATE
+    SvgEditor::Plugin
+    SvgEditor::Planner
+    SvgEditor::Warnings)
+add_dependencies(interpreter_box_test SvgEditorBoxPlugin)
+add_test(NAME interpreter_box COMMAND interpreter_box_test)
 
 # the rule the target graph no longer expresses: no module outside Model/ may use
 # MVCCHive, so the sources are read rather than the link lines
@@ -415,10 +431,30 @@ set_tests_properties(cli_create_box_atomic PROPERTIES
     PASS_REGULAR_EXPRESSION "error: id already exists: status-rect"
     FAIL_REGULAR_EXPRESSION "g#status")
 
+add_test(NAME cli_box_help COMMAND $<TARGET_FILE:Cli> "help")
+set_tests_properties(cli_box_help PROPERTIES PASS_REGULAR_EXPRESSION
+    "create box[ ]+create a box backed by a group, rect and text")
+
+add_test(NAME cli_create_box_without_plugin
+    COMMAND ${CMAKE_COMMAND} -E env
+        "SVG_EDITOR_PLUGINS_DIR=${EMPTY_PLUGIN_DIR}"
+        $<TARGET_FILE:Cli>
+        "init; create box status 10 20 120 40 \"Ready\"")
+set_tests_properties(cli_create_box_without_plugin PROPERTIES PASS_REGULAR_EXPRESSION
+    "error: unknown shape type: box")
+
+add_test(NAME cli_marked_group_without_plugin
+    COMMAND ${CMAKE_COMMAND} -E env
+        "SVG_EDITOR_PLUGINS_DIR=${EMPTY_PLUGIN_DIR}"
+        $<TARGET_FILE:Cli>
+        "read ${CMAKE_SOURCE_DIR}/tests/fixtures/box-without-label.svg; tree")
+set_tests_properties(cli_marked_group_without_plugin PROPERTIES PASS_REGULAR_EXPRESSION
+    "g#b.*data-kind=box")
+
 # Box is now the first interpreter plugin. The frontend sees one typed entity while the
 # saved document still contains the group and its derived children.
 set_tests_properties(cli_create_box PROPERTIES PASS_REGULAR_EXPRESSION
-    "box#status created\nsvg \\(800 x 600 user units\\)\n.*box#status  x=10 y=20 w=120 h=40 label=Ready fill=#00ff00\n2  box#status created \\(HEAD\\)\n1  baseline")
+    "box#status created\nsvg \\(800 x 600 user units\\)\n.*box#status  x=10 y=20 w=120 h=40 fill=#00ff00 label=Ready\n2  box#status created \\(HEAD\\)\n1  baseline")
 set_tests_properties(cli_box_label PROPERTIES
     PASS_REGULAR_EXPRESSION "box#status updated: text=\"N\"")
 set_tests_properties(cli_box_ungroup PROPERTIES

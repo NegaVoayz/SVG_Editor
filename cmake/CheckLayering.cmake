@@ -57,4 +57,30 @@ foreach(source IN LISTS filesystem_sources)
     endforeach()
 endforeach()
 
-message(STATUS "layering: MVCCHive belongs to Model and tinyxml2 to FileSystem, behind one adapter")
+# Box is the proof that a frontend-only kind can live entirely in a plugin. A host source
+# naming its type id or create phrase would turn that plugin back into a core special case.
+set(host_sources "")
+foreach(module Editor FileSystem Interpreter Ir Operation Planner Plugin Ui)
+    file(GLOB_RECURSE module_sources
+        "${SOURCE_DIR}/${module}/*.cc"
+        "${SOURCE_DIR}/${module}/*.hh")
+    foreach(source IN LISTS module_sources)
+        if(source MATCHES "[/\\\\]tests[/\\\\]")
+            continue()
+        endif()
+        list(APPEND host_sources "${source}")
+    endforeach()
+endforeach()
+foreach(source IN LISTS host_sources)
+    file(STRINGS "${source}" lines)
+    foreach(line IN LISTS lines)
+        string(REGEX REPLACE "//.*$" "" code "${line}")
+        if(code MATCHES "svg-editor\\.box|create[ \t]+box|data-kind[^\n]*box")
+            message(FATAL_ERROR
+                "box behavior belongs to Plugins/Box and its integration tests: ${source}: ${line}")
+        endif()
+    endforeach()
+endforeach()
+
+message(STATUS
+    "layering: MVCCHive belongs to Model, tinyxml2 to FileSystem, and box to its plugin")
