@@ -11,7 +11,7 @@ test index:
 
 | metric | recorded value |
 | --- | ---: |
-| Source commits at the validated snapshot | 175 |
+| Source commits at the validated snapshot | 176 |
 | CTest registrations | 134 |
 | static_assert occurrences | 68 |
 | source files containing static_assert | 22 |

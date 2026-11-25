@@ -13,7 +13,7 @@ retargeted, refreshed and built.
 
 ## Scope and baseline
 
-The submission baseline for the A-08 through A-13 issue round was commit `3bd3504`.
+The submission baseline for the A-08 through A-13 issue round was commit `3bd350437bf1ebf36022ce1445e3964e028951d3`.
 Before making changes, every reported defect was reproduced against the built CLI, and
 every design claim was traced to its implementation or test. The resulting work kept the
 existing architecture:
