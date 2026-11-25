@@ -361,6 +361,7 @@ std::string render(const View& view) {
     if (std::holds_alternative<NodeView>(view)) return render(std::get<NodeView>(view));
     if (std::holds_alternative<HistoryView>(view)) return render(std::get<HistoryView>(view));
     if (std::holds_alternative<ZoomView>(view)) return render(std::get<ZoomView>(view));
+    if (std::holds_alternative<PluginText>(view)) return render(std::get<PluginText>(view));
     return {};
 }
 

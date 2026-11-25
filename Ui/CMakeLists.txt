@@ -36,6 +36,7 @@ target_link_libraries(Cli
         SvgEditor::Ui
         SvgEditor::Planner
         SvgEditor::FileSystem
+        SvgEditor::Plugin
         SvgEditor::Model
         SvgEditor::Warnings)
 

@@ -524,6 +524,24 @@ int main() {
         CHECK(std::get<SvgIdRef>(as<Delete>(hash_letters).node).name == "#abc");
     }
 
+    // The CLI tokenizes once before checking the plugin registry. Quoted words and a
+    // bracketed colour stay one token, and the tokens feed the same built-in parser.
+    const std::vector<std::string> tokens =
+        tokenize("create rect r 1 2 3 4 rgb(0, 255, 0)");
+    CHECK(tokens.size() == 8);
+    if (tokens.size() == 8) {
+        CHECK(tokens[0] == "create");
+        CHECK(tokens[2] == "r");
+        CHECK(tokens[6] == "4");
+        CHECK(tokens[7] == "rgb(0, 255, 0)");
+    }
+    CHECK(holds<CreateRect>(parse_tokens(tokens)));
+
+    const std::vector<std::string> quoted =
+        tokenize("create text t 1 2 \"hello world\"");
+    CHECK(quoted.size() == 6);
+    if (quoted.size() == 6) CHECK(quoted[5] == "hello world");
+
     if (failures != 0) {
         std::printf("intent_parser: %d check(s) failed\n", failures);
         return 1;

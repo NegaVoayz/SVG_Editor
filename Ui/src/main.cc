@@ -9,13 +9,16 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
+#include "Command.hh"
 #include "Document.hh"
 #include "Editor.hh"
 #include "Exhaustive.hh"
 #include "FileSystem.hh"
 #include "IntentParser.hh"
 #include "Planner.hh"
+#include "PluginRuntime.hh"
 #include "Protocol.hh"
 #include "Rendering.hh"
 
@@ -39,6 +42,7 @@ struct SessionResult {
 // instruction or the reason it could not.
 struct RunInstruction {
     Planner& planner;
+    svg_editor::plugin::PluginRuntime& plugins;
 
     InstructionResult operator()(const ParseError& error) const {
         if (!error.message.starts_with("error:")) std::cout << "error: ";
@@ -50,6 +54,7 @@ struct RunInstruction {
     // this layer knows the syntax of, and no other layer has to.
     InstructionResult operator()(const Help&) const {
         std::cout << usage();
+        std::cout << plugins.help();
         return {true, false};
     }
 
@@ -80,13 +85,27 @@ struct RunInstruction {
     }
 };
 
-InstructionResult run_instruction(Planner& planner, std::string_view instruction) {
+InstructionResult run_instruction(Planner& planner, svg_editor::plugin::PluginRuntime& plugins,
+                                  std::string_view instruction) {
     if (instruction.find_first_not_of(" \t\r\n") == std::string_view::npos) return {true, false};
-    return std::visit(RunInstruction{planner}, parse(instruction));
+    if (starts_comment(instruction)) return {true, false};
+
+    const std::vector<std::string> words = tokenize(instruction);
+    if (words.empty()) return {true, false};
+
+    // Basic commands always win. A plugin is consulted only when its name is not one of
+    // the compile-time verbs.
+    if (find_verb(words.front()) == nullptr && plugins.has_command(words.front())) {
+        const Outcome outcome = plugins.invoke(svg_editor::plugin::ParsedCommandView{words});
+        std::cout << render(outcome) << "\n";
+        return {outcome.ok(), false};
+    }
+    return std::visit(RunInstruction{planner, plugins}, parse_tokens(words));
 }
 
 // Instructions are separated by ';', so one argument can drive a whole session.
-SessionResult run_instructions(Planner& planner, std::string_view instructions) {
+SessionResult run_instructions(Planner& planner, svg_editor::plugin::PluginRuntime& plugins,
+                               std::string_view instructions) {
     bool ok = true;
     std::size_t start = 0;
     while (true) {
@@ -96,7 +115,7 @@ SessionResult run_instructions(Planner& planner, std::string_view instructions) 
         // A comment runs to the end of the line, so a semicolon inside it is text,
         // not another instruction.
         if (starts_comment(instruction)) break;
-        const InstructionResult result = run_instruction(planner, instruction);
+        const InstructionResult result = run_instruction(planner, plugins, instruction);
         ok = result.ok && ok;
         if (result.stop) return {ok, true};
         if (end == std::string_view::npos) break;
@@ -113,13 +132,22 @@ int main(int argc, char** argv) {
     FileSystem file_system{document};
     Planner planner{document, editor, file_system};
 
+    std::vector<std::string_view> built_in_names;
+    built_in_names.reserve(verbs().size());
+    for (const Verb& verb : verbs()) built_in_names.push_back(verb.name);
+    svg_editor::plugin::PluginRuntime plugins{document, planner, built_in_names};
+    plugins.load(svg_editor::plugin::PluginRuntime::executable_plugins_directory());
+    for (const std::string& warning : plugins.warnings()) {
+        std::cerr << "warning: " << warning << "\n";
+    }
+
     if (argc > 1) {
         std::string instructions;
         for (int index = 1; index < argc; ++index) {
             if (index > 1) instructions += ' ';
             instructions += argv[index];
         }
-        return run_instructions(planner, instructions).ok ? 0 : 1;
+        return run_instructions(planner, plugins, instructions).ok ? 0 : 1;
     }
 
     std::cout << "svg-editor " SVG_EDITOR_VERSION " \xE2\x80\x94 type 'help' for commands\n";
@@ -130,7 +158,7 @@ int main(int argc, char** argv) {
         std::cout << "svg> " << std::flush;
         std::string line;
         if (!std::getline(std::cin, line)) break;
-        if (run_instructions(planner, line).exited) break;
+        if (run_instructions(planner, plugins, line).exited) break;
     }
     return 0;
 }

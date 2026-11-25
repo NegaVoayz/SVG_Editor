@@ -11,6 +11,7 @@
 
 #include <cctype>
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -115,16 +116,24 @@ std::string_view usage() {
     return text;
 }
 
-Request parse(std::string_view line) {
+std::vector<std::string> tokenize(std::string_view line) { return words_of(line); }
+
+Request parse_tokens(std::span<const std::string> words) {
     try {
-        if (starts_comment(line)) return Comment{};
-        const Words words = words_of(line);
         if (words.empty()) throw ParseFailed{"an empty instruction"};
         for (const Verb& verb : verbs()) {
-            if (verb.name == words.front()) return verb.read(words);
+            if (verb.name == words.front()) {
+                const Words copy{words.begin(), words.end()};
+                return verb.read(copy);
+            }
         }
         throw ParseFailed{"error: unknown instruction " + quoted(words.front()) + ", try \"help\""};
     } catch (const ParseFailed& failure) {
         return ParseError{failure.message};
     }
+}
+
+Request parse(std::string_view line) {
+    if (starts_comment(line)) return Comment{};
+    return parse_tokens(tokenize(line));
 }

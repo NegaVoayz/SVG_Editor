@@ -249,3 +249,10 @@ constexpr std::array<Verb, 24> table{{
 }  // namespace
 
 std::span<const Verb> verbs() { return table; }
+
+const Verb* find_verb(std::string_view name) {
+    for (const Verb& verb : table) {
+        if (verb.name == name) return &verb;
+    }
+    return nullptr;
+}

@@ -36,7 +36,9 @@ add_subdirectory(Protocol)
 add_subdirectory(Editor)
 add_subdirectory(FileSystem)
 add_subdirectory(Planner)
+add_subdirectory(Plugin)
 add_subdirectory(Ui)
+add_subdirectory(Plugins/Stats)
 
 # the integration test, from the same side the cli drives the pipeline
 if(BUILD_TESTING)

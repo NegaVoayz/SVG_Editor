@@ -26,6 +26,14 @@ target_link_libraries(transaction_atomicity_test PRIVATE
     SvgEditor::Warnings)
 add_test(NAME transaction_atomicity COMMAND transaction_atomicity_test)
 
+# Plugin batches use the same transaction rules as one built-in edit, but may contain
+# several typed Intents whose later steps see earlier staged SVG ids.
+add_executable(plugin_batch_test plugin_batch_test.cc)
+target_link_libraries(plugin_batch_test PRIVATE
+    SvgEditor::Planner
+    SvgEditor::Warnings)
+add_test(NAME plugin_batch COMMAND plugin_batch_test)
+
 # the rule the target graph no longer expresses: no module outside Model/ may use
 # MVCCHive, so the sources are read rather than the link lines
 add_test(NAME layering
@@ -647,6 +655,26 @@ set_tests_properties(cli_create_result PROPERTIES PASS_REGULAR_EXPRESSION
 
 add_test(NAME cli_help COMMAND $<TARGET_FILE:Cli> "help")
 set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "create <kind> <id>|exit \\| quit")
+
+# The automatically loaded stats DLL counts non-root SVG elements by kind. Character
+# data stays part of its text element, and containers are reported separately.
+add_test(NAME cli_stats
+    COMMAND $<TARGET_FILE:Cli>
+        "init; create g layer; create rect a 0 0 1 1 in layer; create rect b 0 0 1 1 in layer; create rect c 0 0 1 1; create circle d 0 0 1 in layer; create text t1 0 0 \"one\" in layer; create text t2 0 0 \"two\"; stats")
+set_tests_properties(cli_stats PROPERTIES PASS_REGULAR_EXPRESSION
+    "rect: 3  circle: 1  text: 2  \\(total 6, containers 1\\)")
+
+add_test(NAME cli_stats_no_document COMMAND $<TARGET_FILE:Cli> "stats")
+set_tests_properties(cli_stats_no_document PROPERTIES PASS_REGULAR_EXPRESSION
+    "error: no document. use 'init' or 'read' first")
+
+add_test(NAME cli_stats_operand COMMAND $<TARGET_FILE:Cli> "init; stats extra")
+set_tests_properties(cli_stats_operand PROPERTIES PASS_REGULAR_EXPRESSION
+    "error: plugin \"stats\": stats takes no operands")
+
+add_test(NAME cli_plugin_help COMMAND $<TARGET_FILE:Cli> "help")
+set_tests_properties(cli_plugin_help PROPERTIES PASS_REGULAR_EXPRESSION
+    "stats[ ]+count elements by kind")
 
 add_test(NAME cli_exit COMMAND $<TARGET_FILE:Cli>
     "init; create rect before 0 0 1 1; exit; create rect after 0 0 1 1; tree")

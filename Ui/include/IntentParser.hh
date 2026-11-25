@@ -1,6 +1,8 @@
 #pragma once
 
+#include <span>
 #include <string>
+#include <vector>
 #include <string_view>
 #include <variant>
 
@@ -42,3 +44,11 @@ bool starts_comment(std::string_view line);
 // so a text element's content may hold spaces, and \" and \\ are the escapes that let
 // it hold a quote or a backslash.
 Request parse(std::string_view line);
+
+// The same tokenization the parser uses, exposed so the CLI can decide whether the first
+// word belongs to a loaded plugin before handing the line to the built-in grammar.
+std::vector<std::string> tokenize(std::string_view line);
+
+// Parse tokens that have already been split. Plugin commands receive this same vector as
+// a non-owning ParsedCommandView.
+Request parse_tokens(std::span<const std::string> words);

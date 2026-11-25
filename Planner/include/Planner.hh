@@ -1,5 +1,7 @@
 #pragma once
 
+#include <span>
+#include <string>
 #include <type_traits>
 
 #include "Document.hh"
@@ -23,6 +25,11 @@ public:
     Planner(Document& document, Editor& editor, FileSystem& filesystem);
 
     Outcome dispatch(const Intent& intent);
+
+    // Plugin commands can combine several tree edits into one history entry. Routing the
+    // batch through the Planner keeps Editor's transaction and document checks in one
+    // place, just as a single change Intent does.
+    Outcome dispatch_batch(std::span<const TreeChangeIntent> intents, std::string summary);
 
 private:
     // Every instruction that is a change goes to the Editor, and which instructions

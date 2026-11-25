@@ -155,3 +155,8 @@ template<> Outcome Planner::handle<Zoom>(const Zoom& intent) {
 Outcome Planner::dispatch(const Intent& intent) {
     return std::visit([this](const auto& value) { return handle(value); }, intent);
 }
+
+Outcome Planner::dispatch_batch(std::span<const TreeChangeIntent> intents, std::string summary) {
+    if (!document_.has_document()) return no_document(Kind::Change);
+    return editor_.translate_batch(intents, std::move(summary));
+}
