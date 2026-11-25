@@ -43,6 +43,7 @@ add_subdirectory(Plugin)
 add_subdirectory(Ui)
 add_subdirectory(Plugins/Stats)
 add_subdirectory(Plugins/Box)
+add_subdirectory(Plugins/Match)
 
 # the integration test, from the same side the cli drives the pipeline
 if(BUILD_TESTING)
