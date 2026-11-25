@@ -1,8 +1,20 @@
 # Runtime Command Plugins
 
-The basic commands are compiled into `svg-editor.exe`. Additional commands are DLL
-modules loaded from the `plugins` directory beside the executable. The first built-in
-extension is `stats.dll`.
+The frontend has two extension levels. Every basic command is a compiled core plugin
+registered through `CoreCommandRegistry`; DLL modules loaded from the `plugins` directory
+beside the executable add complete first-word commands without rebuilding the host. The
+first DLL extension is `stats.dll`.
+
+## Compiled core commands
+
+`Ui/src/Command.cc` owns the registry and an explicit composition list. Each command module
+under `Ui/src/Commands/` registers its reader and ordered help contribution; this is not
+dynamic loading and does not change the typed `Intent` boundary. Core registrations are
+checked for duplicate names and missing readers while the registry is built. `create` and
+`set` keep their nested kind/attribute tables in their own modules.
+
+The core registry wins every first word it contains. A DLL can therefore add new command
+names but cannot replace a core command.
 
 ## Discovery and loading
 

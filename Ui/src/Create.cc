@@ -11,6 +11,7 @@
 #include <variant>
 #include <vector>
 
+#include "Command.hh"
 #include "Exhaustive.hh"
 #include "Quoting.hh"
 #include "SvgValue.hh"
@@ -186,4 +187,18 @@ Request parse_create(const Words& words) {
         }
     }
     throw ParseFailed{"error: unknown shape type: " + quote_if_needed(words[1]) + " (is the plugin loaded?)"};
+}
+
+void register_create_command(CoreCommandRegistry& commands) {
+    commands.add_command("create", parse_create);
+
+    std::string kinds;
+    for (const std::string_view kind : element_kind_names()) {
+        if (!kinds.empty()) kinds += " | ";
+        kinds += kind;
+    }
+    commands.add_help(CommandSection::Change, 10,
+                      "  change   create <kind> <id> [values] [in <gid>]\n"
+                      "             " +
+                          kinds + "\n");
 }

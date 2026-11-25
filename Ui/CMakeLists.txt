@@ -2,14 +2,34 @@
 # terminal - the instruction syntax, the value syntax and the printing - and the
 # executable is the loop around it.
 #
-# One source per question the front end answers: the boundary and the command list in
-# IntentParser.cc, the verbs and their readers in Command.cc, the element kinds `create`
-# builds in Create.cc, the attributes `set` writes in Set.cc, the shape a reader is written
-# in and what one word spells in Syntax.cc, and the other direction of the boundary in
-# Rendering.cc and SvgValue.cc.
+# One source per question the front end answers: the boundary in IntentParser.cc, the core
+# command registry in Command.cc, one compiled command module per verb under commands/, the
+# element kinds `create` builds in Create.cc, the attributes `set` writes in Set.cc, the
+# shape a reader is written in and what one word spells in Syntax.cc, and the other
+# direction of the boundary in Rendering.cc and SvgValue.cc.
 add_library(Ui
     src/IntentParser.cc
     src/Command.cc
+    src/Commands/AddTo.cc
+    src/Commands/Back.cc
+    src/Commands/Canvas.cc
+    src/Commands/Checkout.cc
+    src/Commands/Delete.cc
+    src/Commands/Front.cc
+    src/Commands/Group.cc
+    src/Commands/Help.cc
+    src/Commands/History.cc
+    src/Commands/Init.cc
+    src/Commands/Move.cc
+    src/Commands/Read.cc
+    src/Commands/Redo.cc
+    src/Commands/Save.cc
+    src/Commands/Scale.cc
+    src/Commands/Show.cc
+    src/Commands/Tree.cc
+    src/Commands/Ungroup.cc
+    src/Commands/Undo.cc
+    src/Commands/Zoom.cc
     src/Create.cc
     src/Set.cc
     src/Syntax.cc
@@ -19,6 +39,8 @@ add_library(SvgEditor::Ui ALIAS Ui)
 
 target_include_directories(Ui PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_include_directories(Ui PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 target_link_libraries(Ui
     PUBLIC

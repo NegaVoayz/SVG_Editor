@@ -240,18 +240,21 @@ undoable.
 the current positive display factor, returns `ZoomView` as the outcome, and touches neither
 the document nor the Editor. It therefore needs no document and creates no history entry.
 
-The verbs themselves are a table rather than a chain of tests: `Ui/src/Command.cc` holds one
-reader per verb - the words of a line in, the instruction out - and the table of them is the
-whole vocabulary of the front end. The first word of a line picks a row, so a new instruction
-is a row and a reader and nothing else, and a word that is in no row is refused in the one
-place that knows the table. `create`'s element kinds are a second table of that same shape in
-`Ui/src/Create.cc`, and it also builds the help's create-kind line: the sentence is
-read out of the table, so it cannot fall behind the kinds it names. The rest of the
-front end is one source per question it answers -
-`IntentParser.cc` is the boundary and the command list, `Syntax.cc` is the shape a reader is
-written in and what one word spells, `Rendering.cc` is the other direction of the boundary -
-and the test reads both the verb table and the element-kind table and fails if the
-help omits either complete list.
+The verbs are compiled core plugins rather than a chain of tests. `Ui/src/Command.cc` owns
+`CoreCommandRegistry` and an explicit list of registration modules; every verb has one
+module that contributes its reader and ordered help. The first word of a line picks a
+registered command, and a word with no registration is refused in the parser. Registration
+rejects duplicate names and missing readers while the registry is built.
+
+`create`'s element kinds are a second table in `Ui/src/Create.cc`, and `set` keeps its
+attribute table in `Ui/src/Set.cc`. The create module builds the help's kind line from that
+table, so it cannot fall behind the kinds it names. The element-kind table is still
+compile-time frontend syntax; the current box implementation remains on that path.
+
+`IntentParser.cc` is the boundary, `Syntax.cc` is the shape a reader is written in and what
+one word spells, and `Rendering.cc` is the other direction of the boundary. The parser tests
+construct the registry explicitly and fail if help omits a registered command or the
+complete element-kind list.
 
 ### Runtime plugin commands
 

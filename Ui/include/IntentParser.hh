@@ -8,6 +8,8 @@
 
 #include "Intent.hh"
 
+class CoreCommandRegistry;
+
 // The text front end's half of the pipeline: one line in, one structured
 // instruction out. Every piece of syntax lives on this side of the boundary - what
 // a length looks like, what a fill looks like, which words make an instruction - so
@@ -34,7 +36,7 @@ using Request = std::variant<Intent, Help, Exit, Comment, ParseError>;
 
 // The instructions this front end understands, for a usage line and for the
 // complaint an unknown word gets.
-std::string_view usage();
+std::string usage(const CoreCommandRegistry& commands);
 
 // Whether the first non-space character is '#', which makes the rest of the line a
 // comment rather than an instruction or a semicolon-separated list of them.
@@ -43,7 +45,7 @@ bool starts_comment(std::string_view line);
 // One line in, an intent or the reason it could not be read. A quoted run is one word,
 // so a text element's content may hold spaces, and \" and \\ are the escapes that let
 // it hold a quote or a backslash.
-Request parse(std::string_view line);
+Request parse(std::string_view line, const CoreCommandRegistry& commands);
 
 // The same tokenization the parser uses, exposed so the CLI can decide whether the first
 // word belongs to a loaded plugin before handing the line to the built-in grammar.
@@ -51,4 +53,4 @@ std::vector<std::string> tokenize(std::string_view line);
 
 // Parse tokens that have already been split. Plugin commands receive this same vector as
 // a non-owning ParsedCommandView.
-Request parse_tokens(std::span<const std::string> words);
+Request parse_tokens(std::span<const std::string> words, const CoreCommandRegistry& commands);

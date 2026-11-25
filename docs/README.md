@@ -337,10 +337,12 @@ the accepted syntax. The root keeps its `xmlns` and `viewBox`; text elements kee
 | `SvgEditor::Ui`     | `Ui/`               | Protocol, Model                    |
 | `Cli`               | `Ui/`               | Ui, Planner, Model, FileSystem     |
 
-`Ui/` holds the text front end: the instruction syntax, the value syntax, and a
-library that a test can link. `Cli` is the small executable around it and the composition
-root: it owns the document, constructs Editor and FileSystem, and gives all three to the
-Planner. What it must not do is decide what an instruction means.
+`Ui/` holds the text front end: the instruction syntax, the value syntax, the explicit
+core-command registry, and a library that a test can link. Each basic verb registers from
+its own module, while `create` and `set` keep their nested syntax tables. `Cli` is the small
+executable around it and the composition root: it owns the document, constructs Editor and
+FileSystem, and gives all three to the Planner. What it must not do is decide what an
+instruction means.
 
 The CLI links `SvgEditor::Plugin`, which loads command DLLs from the executable-adjacent
 `plugins` directory and exposes only a guarded `PluginSession` to them. The plugin API is

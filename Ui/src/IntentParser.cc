@@ -1,12 +1,11 @@
 // The boundary of the front end: one line in, one structured instruction out. The line is
-// split into words here, the first of them is looked up in the table of verbs, and that
-// reader turns the rest of the words into an instruction. A word that is in no row of the
-// table is the one refusal this file writes by itself, and the command list is the other
-// thing it owns: `help` is answered with the text of this layer, which no other layer knows.
+// split into words here, the first of them is looked up in the core command registry, and
+// that reader turns the rest of the words into an instruction. A word that is registered
+// nowhere is the one refusal this file writes by itself.
 //
 // The parts are next to this file: the shape a reader is written in and what one word spells
-// are in Syntax, the verbs and their readers in Command, and the element kinds `create`
-// builds in Create.
+// are in Syntax, the registry and its explicit composition are in Command, and the element
+// kinds `create` builds in Create.
 #include "IntentParser.hh"
 
 #include <cctype>
@@ -18,9 +17,7 @@
 #include <vector>
 
 #include "Command.hh"
-#include "Create.hh"
 #include "Quoting.hh"
-#include "Syntax.hh"
 
 namespace {
 
@@ -77,55 +74,16 @@ bool starts_comment(std::string_view line) {
     return first != std::string_view::npos && line[first] == '#';
 }
 
-std::string_view usage() {
-    static const std::string text = [] {
-        std::string kinds;
-        for (const std::string_view kind : element_kind_names()) {
-            if (!kinds.empty()) kinds += " | ";
-            kinds += kind;
-        }
-        return "  view     tree [id]              the tree, the whole document by default\n"
-               "           show <id>              one element's attributes and parent\n"
-               "           history [n]            edits around HEAD, capped at 20 by default\n"
-               "           zoom <factor>          set the display scale without changing the document\n"
-               "           canvas                 the document's size, which is the root's\n"
-               "           help                   this list\n"
-               "           exit | quit            leave the editor\n"
-               "  change   create <kind> <id> [values] [in <gid>]\n"
-               "             " +
-               kinds +
-               "\n"
-               "           delete <id>            the node and its descendants\n"
-               "           move <id> <dx> <dy> [transform|params] [cascade|restrict]\n"
-               "           scale <id> <factor> [transform|params] [cascade|restrict]\n"
-               "             params changes values directly; transform changes the node's transform\n"
-               "             defaults are params + cascade; a node with a transform uses its transform\n"
-               "             a leaf's cascade changes that leaf\n"
-               "           set <id> <attr> <value>   one attribute; id, parent and children are not attributes\n"
-               "           group <newGid> <id> <id> ... | ungroup <gid> | addto <gid> <id>\n"
-               "           front <id> | back <id>   the ends of the child order, last child in front\n"
-               "           canvas <w> [h]         a new size, and the history starts over\n"
-               "           undo | redo            one edit back or forward\n"
-               "           checkout <commit> [n]  move to a commit and show its timeline, 20 by default\n"
-               "  context  init [w] [h]           a fresh document, 800x600 by default\n"
-               "           read <file.svg>        read a document, naming what it left unnamed\n"
-               "           save [file.svg]        write it, and the history starts over\n"
-               "  a node is an SVG id; '/' or the reserved word 'svg' names the root\n"
-               "  a line starting with '#' is a comment; quoted text accepts \\\" and \\\\\n";
-    }();
-    return text;
-}
+std::string usage(const CoreCommandRegistry& commands) { return commands.usage(); }
 
 std::vector<std::string> tokenize(std::string_view line) { return words_of(line); }
 
-Request parse_tokens(std::span<const std::string> words) {
+Request parse_tokens(std::span<const std::string> words, const CoreCommandRegistry& commands) {
     try {
         if (words.empty()) throw ParseFailed{"an empty instruction"};
-        for (const Verb& verb : verbs()) {
-            if (verb.name == words.front()) {
-                const Words copy{words.begin(), words.end()};
-                return verb.read(copy);
-            }
+        if (const CoreCommand* command = commands.find(words.front())) {
+            const Words copy{words.begin(), words.end()};
+            return command->read(copy);
         }
         throw ParseFailed{"error: unknown instruction " + quoted(words.front()) + ", try \"help\""};
     } catch (const ParseFailed& failure) {
@@ -133,7 +91,7 @@ Request parse_tokens(std::span<const std::string> words) {
     }
 }
 
-Request parse(std::string_view line) {
+Request parse(std::string_view line, const CoreCommandRegistry& commands) {
     if (starts_comment(line)) return Comment{};
-    return parse_tokens(tokenize(line));
+    return parse_tokens(tokenize(line), commands);
 }

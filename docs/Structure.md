@@ -16,7 +16,7 @@ history and cost model are in [Model.md](Model.md).
 | `Planner/`          | decides what one instruction means, and owns display-only view state | Model, Editor, FileSystem, Protocol |
 | `Plugin/`           | DLL discovery and the guarded host session for runtime commands    | Planner, Protocol, Model |
 | `Plugins/`          | separately built command DLLs such as `stats`                      | PluginApi, Protocol, Model |
-| `Ui/`               | the text front end: parses one line into an intent and prints the outcome | Planner, Plugin, Model, Protocol |
+| `Ui/`               | the text front end and its compiled core-command registry: parses one line into an intent and prints the outcome | Planner, Plugin, Model, Protocol |
 
 Three rules hold the shape together:
 
@@ -243,7 +243,7 @@ that are handled another way.
 | --- | --- | --- |
 | Template Method | `std::variant` is a closed, restricted template; `std::visit` fixes the skeleton and `handle<T>()` supplies the varying step | There is no base class, no virtual hook and no subclass override. It is a compile-time Template Method in spirit, not the GoF structure. It trades the open subclass set for a closed variant set and gains compile-time exhaustiveness |
 | Factory Method | A named-constructor/overload-based factory: `Editor::new_element()` overloads build the element named by the static type | There is no subclass factory and no polymorphic creator. The separation of construction from `create()` is kept; the inheritance is not |
-| Strategy | A verb table: `verbs()` selects a reader, and `Create`/`Set` use the same table shape | The algorithm is selected by a key, but there is no policy object held by a context. The table is the registry |
+| Strategy | A core-command registry: `CoreCommandRegistry` selects a reader registered by one module per verb, and `Create`/`Set` use the same table shape | The algorithm is selected by a key, but there is no policy object held by a context. The registry is assembled explicitly and owns lookup plus help order |
 | Adapter | FileSystem's XML adapter converts tinyxml2's pointer DOM to value snapshots, and `Rendering` adapts protocol values to text | The adaptation is a function object at a module boundary, not a wrapper class around an existing interface |
 
 The grey zone is the normal shape of this codebase: inheritance is replaced by
@@ -367,7 +367,7 @@ abstraction worthwhile. The third group is as much a design decision as the firs
 | --- | --- | --- |
 | A GUI or web front end replaces the terminal | Mostly | `Intent` in, `Outcome` out, and `Ui/src/Rendering.cc` owns the wording. The prompt loop and the composition root in `Ui/src/main.cc` are terminal-shaped, so a front end would need a session/application object and an event loop around the same Planner |
 | The supported SVG subset grows | Yes | Add the payload alternative first, then one strict reader mapping, one writer case and one entry in the renderer's exhaustive visitors. The parser stages values before touching `TreeStore`, so a new schema rule cannot expose a half-loaded document. A feature needing namespace resolution beyond the pointer-free snapshot would extend the adapter |
-| A new basic command is added | Yes, at compile time | Add an intent struct to `Intent`/`ChangeIntent`, a row and reader in `Ui/src/Command.cc`, and a Planner or Editor route. A missing route is `static_assert(false, ...)` naming the type, not a runtime fallback |
+| A new basic command is added | Yes, at compile time | Add an intent struct to `Intent`/`ChangeIntent`, a command module that registers its reader and help, an entry in the core composition list, and a Planner or Editor route. A missing route is `static_assert(false, ...)` naming the type, not a runtime fallback |
 | A new extension command is added | Yes, at runtime | Build a DLL against `PluginApi`, export the ABI and register symbols, and place it beside the executable. The command combines existing typed Intents through `PluginSession`; a genuinely new Intent still changes the host protocol |
 | A new element kind is added | Yes, at compile time | Extend `Create` and the `Node` payload variants; the element-name visitors, builders and renderer fail to compile until each new kind is named. Runtime plugin kinds are not supported |
 | A new attribute is added | Yes, at compile time | One `SetX`-style struct with its `name`, one row in `Ui/src/Set.cc`, and an Editor write. The closed `Set` variant means an unhandled attribute cannot disappear into a stringly typed default |

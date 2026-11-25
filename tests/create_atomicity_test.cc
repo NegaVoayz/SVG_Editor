@@ -7,6 +7,7 @@
 #include <string_view>
 #include <variant>
 
+#include "Command.hh"
 #include "Create.hh"
 #include "Document.hh"
 #include "Editor.hh"
@@ -54,6 +55,7 @@ std::optional<Sample> sample_for(std::string_view kind) {
 #define CHECK(condition) check((condition), #condition, __LINE__)
 
 int main() {
+    const CoreCommandRegistry command_registry = make_core_command_registry();
     for (const std::string_view kind : element_kind_names()) {
         const std::optional<Sample> sample = sample_for(kind);
         CHECK(sample.has_value());
@@ -68,7 +70,7 @@ int main() {
         const std::size_t before_position = document.position();
 
         const std::string text = "create " + std::string{kind} + " " + std::string{sample->values};
-        const Request request = parse(text);
+        const Request request = parse(text, command_registry);
         CHECK(std::holds_alternative<Intent>(request));
         if (!std::holds_alternative<Intent>(request)) continue;
 

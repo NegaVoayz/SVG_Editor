@@ -15,6 +15,15 @@
 namespace {
 
 int failures = 0;
+const CoreCommandRegistry command_registry = make_core_command_registry();
+
+// The production API takes the registry explicitly. These wrappers keep the many syntax
+// checks below focused on the command text rather than repeating the registry argument.
+Request parse(std::string_view line) { return ::parse(line, command_registry); }
+
+Request parse_tokens(std::span<const std::string> words) {
+    return ::parse_tokens(words, command_registry);
+}
 
 void check(bool condition, const char* expression, int line) {
     if (condition) return;
@@ -56,11 +65,10 @@ std::string name_in(const NodeRef& reference) { return std::get<SvgIdRef>(refere
 // still drift: a verb the front end accepts and the help does not name is a failure. The
 // names are read out of the table rather than written down a second time here.
 void check_help_names_every_verb() {
-    const std::string_view help = usage();
-    for (const Verb& verb : verbs()) {
-        if (help.find(verb.name) != std::string_view::npos) continue;
-        std::printf("FAIL the help does not name the verb '%.*s'\n", static_cast<int>(verb.name.size()),
-                    verb.name.data());
+    const std::string help = usage(command_registry);
+    for (const CoreCommand& command : command_registry.commands()) {
+        if (help.find(command.name) != std::string::npos) continue;
+        std::printf("FAIL the help does not name the verb '%s'\n", command.name.c_str());
         ++failures;
     }
 
@@ -70,7 +78,7 @@ void check_help_names_every_verb() {
         kinds += kind;
     }
     const std::string line = "             " + kinds + "\n";
-    if (help.find(line) != std::string_view::npos) return;
+    if (help.find(line) != std::string::npos) return;
     std::printf("FAIL the help does not list the create table as '%s'\n", line.c_str());
     ++failures;
 }

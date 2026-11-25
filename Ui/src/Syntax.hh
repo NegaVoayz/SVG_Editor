@@ -29,12 +29,6 @@ struct ParseFailed {
 // gives back a whole request rather than an instruction.
 using Reader = Request (*)(const Words&);
 
-// One verb: the word that names it, and the reader the rest of the words go to.
-struct Verb {
-    std::string_view name;
-    Reader read;
-};
-
 // What an instruction's words have to be, or the sentence saying what it takes. The
 // sentence names the instruction itself, so it reads the same whether the words counted are
 // a whole line or the values that followed an element kind.

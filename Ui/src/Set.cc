@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Command.hh"
 #include "Quoting.hh"
 #include "SvgValue.hh"
 
@@ -127,4 +128,10 @@ Request parse_set(const Words& words) {
         if (attribute.name == words[2]) return attribute.read(node, words[3]);
     }
     throw ParseFailed{"error: unknown attribute: " + quote_if_needed(words[2])};
+}
+
+void register_set_command(CoreCommandRegistry& commands) {
+    commands.add_command("set", parse_set);
+    commands.add_help(CommandSection::Change, 50,
+                      "           set <id> <attr> <value>   one attribute; id, parent and children are not attributes\n");
 }
