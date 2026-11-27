@@ -19,7 +19,7 @@ every design claim was traced to its implementation or test. The resulting work 
 existing architecture:
 
 - `Ui` owns text syntax and user-facing wording.
-- `Planner` routes typed intents and owns display-only session state.
+- `Planner` routes typed backend intents.
 - `Editor` turns one change intent into one Model transaction.
 - `FileSystem` owns SVG/XML parsing, serialization, paths and context baselines.
 - `Model` owns the tree, history, and storage.
@@ -27,52 +27,78 @@ existing architecture:
 
 The later runtime-command extension kept those boundaries. `Editor` staging was first
 factored into a caller-owned transaction in `a91b427`, and `741564a` added the versioned
-plugin ABI, executable-adjacent DLL loader, guarded `PluginSession`, dynamic help and the
-`stats` plugin. Batch steps see earlier staged SVG ids, but still publish one MVCCHive
-commit and one history entry. Plugins never receive the raw hive.
+plugin ABI, executable-adjacent DLL loader, dynamic help and the `stats` plugin. Its
+initial guarded `PluginSession` was later replaced by the capability-specific read,
+write, projector, and intent flows described below. Plugins never receive the raw hive.
 
-  ## Frontend IR and interpreter-layer refactor
+## Closed IR and Intent-only type translation
 
-  The 2026-11-25 refactor separated the frontend from the backend vocabulary:
+The 2026-11-25 frontend split established the boundary:
 
-  ```text
-  Ui -> Interpreter -> Planner -> Editor / FileSystem / Model
-  ```
+```text
+Ui -> Interpreter -> Planner -> Editor / FileSystem / Model
+```
 
-  `Ir` is now the frontend data target and `Operation` is the separate frontend action
-  target. The backend `Protocol` remains internal to the interpreter/Planner boundary.
-  Ui consumes only IR entities, views, reports, and failures; it no longer renders model
-  node payloads or backend outcomes.
+`Ir` owned frontend data, operations, references, results, and transaction flows;
+`Protocol` remained internal to the interpreter/Planner boundary. The follow-up review
+found that operation extensibility had crossed that boundary: an `ExtensionOperation`
+alternative, extension parser registry, dynamic access/level, and `route()` table
+described plugin syntax inside the supposed closed frontend protocol.
 
-  Plugins can now register data projections and operations independently of command
-  callbacks. A projection maps one durable backend anchor to a namespaced frontend type
-  and hides owned backend children. An operation plugin can parse a new exact phrase and
-  intercept core operations for its type. Plugin answers are `Pass`, `Translate`,
-  `Refuse`, or `Report`; translated backend batches commit atomically.
+The 2026-11-26 redesign fixed the boundary:
 
-  The previous core box implementation moved to `Plugins/Box`. The backend representation
-  remains a marked group, rectangle, and text, while the frontend exposes one virtual box.
-  The box demonstrates the full split: data projection, extension create syntax, core
-  operation mapping, typed plugin failures, history reprojection, and SVG round trips.
+```text
+open UserCommand
+  -> closed IR
+  -> type-specific interpretation
+  -> closed Intent
+  -> backend
+```
 
-  Command plugins also moved to the frontend-facing API. Their session reads IR entities
-  and submits frontend operations. This changed the plugin ABI to version `3`; existing
-  plugins that used backend intents, handles, payloads, or outcomes are intentionally
-  rejected until migrated.
+User commands now register as read, write, or one-shot callbacks. A write callback can
+request `ir::Flow`, parse dynamically, read staged data, and emit arbitrary numbers of
+closed IR operations in one transaction. A one-shot callback returns exactly one IR
+operation at an independent boundary.
 
-  The match plugin then added the first plugin-owned size properties. Property assignment
-  was subsequently reduced to one generic frontend `SetProperty` carrying a tag and its
-  original value text. The interpreter offers that same operation to the target type's
-  plugin before it parses core SVG attributes. Box `fill` and `label`, match
-  `head-radius` and `body-length`, and ordinary SVG properties therefore have one
-  property path. The changed frontend operation and property callback moved the ABI to
-  version `5`.
+`ExtensionOperation`, its parser registry, dynamic `access`/`level`,
+`OperationRoute`, `DispatchTarget`, `route()`, and the separate `SetFunction` were
+removed. Each operation alternative declares `kind`, `access`, and `level` as
+`constexpr` members. `OperationKind` remains the stable key for core dispatch, the
+`(TypeId, OperationKind)` handler registry, and the ABI.
 
-  The refactor followed the same review sequence as the earlier work: characterize the
-  existing box path, split the frontend protocol, move box behavior to a plugin, add
-  registration and projection tests, exercise the box through the complete core
-  operation matrix, and run the full build and CTest suite. Each logical stage was
-  committed separately.
+Type plugins no longer translate IR to more IR. They register one handler per supported
+operation and receive `TargetContext` plus `IntentFlow`; each handler emits any ordered
+sequence of closed read/tree intents. Missing handlers are final and do not fall back to
+`base_type`. Data projectors similarly receive `ReadIntentFlow` and can query
+`ShowChildren`, `Show`, and the direct `HasChanged` row check.
+
+Basic's `create ...` forms and Box/Match creation moved to write command callbacks that
+emit closed `CreateNode` and property operations. Core document commands moved into the
+same command registry as one-shot handlers, while `tree` and `show` became read
+commands; `help`, `exit`, comments, and `zoom` remain native Ui directives. The breaking
+command and handler signatures first moved the plugin
+ABI to version `9`. Adding `HasChanged` and `ChangeView` to the IR, Protocol read
+vocabulary, and backend views moved it to version `10`; the check passes the entity row
+through without virtual-type remapping.
+
+The display split then reduced both frontend and backend reads to `Show` and
+`ShowChildren`; the recursive `ShowTree` operation was removed. `tree` and `show` are
+read commands: `ir::read_tree` recursively emits ordinary reads and `ir::read_node`
+emits the same node-plus-brief sequence. Model `children()` exposes
+`std::generator<Id>`, preserving the linked sibling order and avoiding a materialized
+child vector at each level. Compact node text moved to ordered brief contributors: the
+core emits the name, while Basic, Box, Match, and the global star plugin decorate it.
+Tree reads use raw SVG projection; virtual types remain visible through `show` and
+targeted operations. Empty fragments are skipped and the interpreter joins the rest
+with single spaces. This added the brief registration entry point and moved the plugin
+ABI to version `11`.
+
+The review covered all three extensibility boundaries: dynamic commands may emit many
+IR operations, type semantics may emit many intents, and neither may add vocabulary to
+the IR or Intent variants. Flow tests cover read/write isolation, a dynamic `say`
+command, rollback and exception recovery, staged read visibility, one-shot history
+navigation, and a type handler that queries and writes multiple intents in dynamic
+order.
 
 ## Change method
 
@@ -210,7 +236,7 @@ and output make the discovery reviewable.
 | A-08 | Moved the three-point minimum into both points value parsers. Creation, `set points`, and SVG loading now reject one- and two-point polygons; the Editor keeps `InvalidPoints` as its structured guard. |
 | A-09 | Removed the stale claim that quoted text could not contain a quote. Escaped quotes and backslashes are already implemented and tested. |
 | A-10 | Added bare coordinate operands to `create polygon` while preserving the quoted-list form. A trailing fill is recognized only after a complete pair sequence. |
-| A-11 | Added `zoom` as explicit Planner-owned view state. A positive factor returns `ZoomView`, requires no document, and creates no history commit. |
+| A-11 | Added `zoom` as explicit Ui display state. A positive factor updates the Ui session, requires no document, and creates no history commit. |
 | A-12 | Distinguished a marked box with a missing derived label from a node that does not support text. The refusal now names the malformed composite and its missing `label` child. |
 | A-13 | Added this process record, a quality-assurance chapter, a consistency chapter, and an automated documentation check registered with CTest. |
 
@@ -232,7 +258,7 @@ invalid SVG reads, and missing composite children all complete before a transact
 document replacement can partially apply.
 
 **View state is not document state.** `zoom` demonstrates the separation directly: it
-changes the Planner's display factor but leaves the Document and Editor untouched.
+changes the Ui session's display factor but leaves the Document and Editor untouched.
 
 **Compile-time closure is preferred over fallback behavior.** Variants, exhaustive
 visitors, and `static_assert` sites make a missing route, payload, attribute spelling, or

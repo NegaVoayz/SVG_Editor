@@ -1,290 +1,397 @@
 # SVG Editor Pipeline
 
-One line of text travels through two deliberately different vocabularies:
+The frontend has three deliberately different kinds of extensibility:
 
 ```text
-Ui
-  frontend Operation
-Interpreter
-  backend Intent / TreeChangeIntent
-Planner -> Editor / FileSystem / Model
-  backend Outcome
-Interpreter
-  frontend Result containing IR data, reports, or failures
-Ui
+open UserCommand
+  -> closed ir::Operation
+  -> open type-specific interpretation
+  -> closed backend Intent
+  -> Planner / Editor / FileSystem / Model
 ```
 
-The frontend never names a backend handle, node payload, backend view, or backend
-outcome. The interpreter is the only layer that speaks both vocabularies.
+A user command may emit any number of IR operations. The IR vocabulary itself is
+closed: plugins cannot add an operation alternative or change the dynamic meaning of
+an operation. A type plugin extends only how one already-defined operation is
+interpreted for one registered `TypeId`.
 
-## Separate data and operations
+The interpreter is the only component that understands both vocabularies. It owns
+command transactions, projection, target resolution, type-handler dispatch, and the
+translation from backend `Outcome` back to `ir::Result`.
 
-`Ir/` is the data protocol. It contains:
+## Closed IR
 
-- namespaced `TypeId` and `EntityId`;
-- a closed typed property value and `ValueKind`;
-- `TypeDescriptor`, `PropertySchema`, `Entity`, `TreeView`, and `NodeView`;
-- `Report`, `Failure`, history and zoom views, plugin text, and `Result`.
+`Ir/` owns the frontend protocol:
 
-Property values are text, boolean, integer, number, length, paint, or transform. A type
-descriptor declares the properties and their value kinds. Validation rejects malformed
-type ids, duplicate or invalid schema entries, undeclared entity properties, duplicate
-properties, and values of the wrong kind.
+- `TypeId`, `EntityId`, and frontend references;
+- the closed `ir::Operation` variant;
+- typed property values, schemas, projected entities, views, reports, failures, and
+  results;
+- `ir::Flow` for command handlers and `ir::ReadFlow` for read-only command handlers.
 
-`Operation/` is the action protocol. It contains frontend `EntityRef`, core operations
-such as create, delete, move, scale, group, add-to, front, back, set, undo, redo,
-checkout, canvas, tree, show, history, zoom, read, and save, plus a generic
-`ExtensionOperation`. Every `set` is the same `SetProperty` carrying an entity id, a
-property tag, and its unclassified value spelling. Ui never decides whether a tag is core
-or plugin-owned and never parses its value.
+Every operation declares its routing facts in its own type:
 
-The two protocols are separate CMake targets. `Operation` depends on `Ir`, not the
-reverse, because operations carry frontend entity identities and views/results use the
-data vocabulary.
+```C++
+struct Move {
+    static constexpr OperationKind kind = OperationKind::Move;
+    static constexpr Access access = Access::ReadWrite;
+    static constexpr Level level = Level::Node;
+    // ...
+};
+```
 
-The backend still has `Protocol/`: `Intent`, `TreeChangeIntent`, `View`, `Event`,
-`Refusal`, and `Outcome`. Those types stay at or below the interpreter/Planner boundary.
+`ir::operation_kind`, `ir::operation_access`, and `ir::operation_level` are one-line
+visitors over those constants. There is no `OperationRoute`, `DispatchTarget`, or
+`route()` function to maintain separately.
 
-## Interpreter execution
+`OperationKind` is the stable identity of an operation family. It is used in three
+places:
 
-For a core frontend operation the interpreter:
+- the core interpreter's finite dispatch;
+- the `(TypeId, OperationKind)` type-handler registry key;
+- the versioned plugin ABI.
 
-1. Translates frontend entity ids to backend `NodeRef` values.
-2. Rebuilds the current projection index.
-3. Rejects targets hidden by a data plugin.
-4. Finds the target's frontend type and matching operation plugins in load order.
-5. For `SetProperty`, gives every matching type plugin the same tag/value assignment
-   before parsing it as a core SVG attribute.
-6. Accepts the first plugin answer that is not `Pass`.
-7. Falls back to the built-in operation-to-backend translation.
-8. Executes the result through Planner.
-9. Converts backend views, events, history, zoom, text, and refusals into frontend IR.
+It does not carry a target, access/level policy, or plugin extension payload.
 
-A plugin answer is one of:
+The closed variant is:
 
-- `Pass`: continue normal translation;
-- `Translate`: apply one typed backend instruction or an atomic backend batch;
-- `Refuse`: return an IR failure without touching the backend;
-- `Report`: return an IR report for an operation that does not mutate the backend.
+```C++
+using Operation =
+    std::variant<CreateNode, Delete, Move, ScaleBy, Group, Ungroup, AddTo,
+                 Front, Back, SetProperty, ReadProperty, WriteProperty, Undo,
+                 Redo, Checkout, SetCanvas, Init, Show, ShowChildren,
+                 ShowHistory, Read, Save, HasChanged, Brief>;
+```
 
-`Translate` is executed as at most one transaction. A plug-in can create or edit several
-backend nodes in one commit and supply the history summary the frontend later sees.
+There is no `ExtensionOperation` and no extension parser in the host. Adding a
+user-facing command does not require adding an IR alternative.
 
-## Extension operations
+The references stop at the same resource boundary:
 
-An operation plugin can declare an exact phrase such as `create box`. The declaration
-contains help text plus a parser and translator. Matching uses the longest registered
-prefix, so `create box` is checked before the core `create` grammar.
+| reference | level | meaning |
+| --- | --- | --- |
+| `FileRef` | file | a path |
+| `TreeRef` | tree | a tree root |
+| `NodeRef` | node | one frontend entity |
+| `PropertyRef` | property | an entity id and property name |
 
-The parser returns a generic `ExtensionOperation` with a type id, phrase, and argument
-words. There is no C++ variant alternative per DLL. Compiled create kinds remain
-reserved, and the loader rejects a phrase that tries to replace one.
+A compact plugin type is a projection over those resources, not a fifth IR level.
 
-Command help merges core help and extension help. Unknown create kinds are still handled
-by the core parser, which is why `create box` is unknown when its plugin is absent.
+## User commands
+
+The Runtime command registry indexes exact phrases and uses longest-prefix matching.
+Each registration contains one of three callback shapes:
+
+```C++
+using UserReadFn =
+    CommandResult (*)(ParsedCommandView, ir::ReadFlow&);
+
+using UserWriteFn =
+    CommandResult (*)(ParsedCommandView, ir::Flow&);
+
+using UserOneShotFn =
+    std::expected<ir::Operation, ir::Failure> (*)(ParsedCommandView);
+
+using UserCommandHandler =
+    std::variant<UserReadFn, UserWriteFn, UserOneShotFn>;
+```
+
+Parameter parsing remains inside the callback for now. A handler can parse a
+dynamic command such as `say <id>` and decide how many IR operations to emit.
+
+### Read commands
+
+A `UserReadFn` receives `ir::ReadFlow`. Every submitted operation must declare
+`Access::Read`; a write is rejected with `write-in-read-flow` before any type handler
+or backend edit can run. `stats` uses this seam with the shared `ir::read_tree` helper
+and returns `CommandOutput`.
+
+### Write commands
+
+A `UserWriteFn` receives `ir::Flow` and runs inside one editor transaction. IR
+operations execute immediately against the staged tree, so a callback can read a
+property, branch on it, create nodes, and write properties in any order.
+
+All writes remain visible to later commands in the same callback. Success commits
+once, creating at most one history entry. A failed result, refusal, or exception rolls
+back every staged write. File operations and history navigation are refused inside
+this flow.
+
+This is the seam used by a command such as:
+
+```text
+say paint
+  read paint.fill
+  choose "green"
+  create text paint-color
+  write paint-color.content = "green"
+```
+
+The complete `say` invocation is one transaction even though it emits four IR
+operations.
+
+### One-shot commands
+
+A `UserOneShotFn` returns exactly one closed IR operation. The interpreter dispatches
+that operation immediately with its normal boundary semantics. `undo`, `redo`,
+`checkout`, `init`, `read`, and `save` use this form because they must form their own
+command boundary and cannot be nested in a general flow.
+
+`help`, `exit`/`quit`, comments, and `zoom` remain native Ui directives. They do not
+enter the IR.
+
+## Core and type dispatch
+
+The interpreter first reads the operation's static `OperationKind`. File operations,
+history navigation, reads, primitive property operations, generic node creation, and
+the `HasChanged` SVG row check have core handlers.
+
+`HasChanged` has `Access::Read`, `Level::Node`, and returns `ir::ChangeView`. It is a
+direct pass-through: the interpreter translates its `EntityRef` to the backend
+`NodeRef`, the Planner asks the current checkout snapshot whether that row has a
+retained predecessor, and the boolean comes back without type remapping.
+
+Operations whose meaning depends on a projected type are:
+
+```text
+Move, ScaleBy, Delete, Group, Ungroup, AddTo, Front, Back, SetProperty
+```
+
+For these operations the interpreter resolves the target entity, reads its projected
+`TypeId`, and looks up:
+
+```C++
+(TypeId, OperationKind) -> TypeOperationHandler
+```
+
+A type handler has this signature:
+
+```C++
+using TypeOperationHandler = ir::Result (*)(
+    ir::OperationKind kind,
+    const ir::Operation& operation,
+    const TargetContext& target,
+    IntentFlow& intents);
+```
+
+`TargetContext` supplies the effective type and, when available, the projected target
+and parent. `AddTo` dispatches on the destination container; `Group` dispatches on the
+group type.
+
+Every registered type must register each operation it supports separately. A missing
+handler fails immediately with `unsupported-operation`. There is no fallback to
+`base_type` and no implicit core interpretation.
+
+## Intent-only type translation
+
+A type handler cannot emit IR. It receives closed backend intents directly:
+
+```C++
+using ReadIntent = std::variant<ShowChildren, Show, HasChanged>;
+
+using TreeIntent =
+    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo,
+                 Front, Back, Set, SetModelKind, CreateNode, SetField>;
+
+class ReadIntentFlow {
+public:
+    virtual Outcome execute(const ReadIntent&) = 0;
+};
+
+class IntentFlow : public ReadIntentFlow {
+public:
+    using ReadIntentFlow::execute;
+    virtual Outcome execute(const TreeIntent&) = 0;
+};
+```
+
+A projector receives only `ReadIntentFlow`, so its compile-time access domain is read
+queries. A type handler receives `IntentFlow`, which can issue any number of reads and
+tree writes in dynamic order.
+
+The two overloads are the authorization boundary:
+
+- file, canvas, history, and checkout intents are absent from `ReadIntent` and
+  `TreeIntent`;
+- a handler cannot recursively reinterpret an IR operation as its own type;
+- a handler cannot commit a history entry or open a nested transaction;
+- staged reads see all writes already issued by the same top-level transaction.
+
+The interpreter-owned intent flow forwards to the Planner's staged path. It does not
+construct another `ir::Operation` internally.
+
+## Transactions
+
+The three command forms have distinct transaction ownership:
+
+| command form | transaction | visibility | commit rule |
+| --- | --- | --- | --- |
+| `UserReadFn` | read-only session | current tree | never |
+| `UserWriteFn` | one outer transaction | immediate staged reads | once after the first successful write |
+| `UserOneShotFn` | normal operation boundary | operation-specific | operation-specific |
+
+A top-level typed operation not entered through a command callback uses the same
+single-transaction rules: resolve target, invoke the type handler, run its intent
+sequence, then commit once or roll back everything.
+
+A successful zero-write flow commits nothing. A failed or exceptional flow restores
+the pre-command tree and history. File and history operations remain separate
+boundaries and are rejected from `ir::Flow`.
+
+## Plugin registrations
+
+A data registration supplies a `TypeDescriptor` and a projector:
+
+```C++
+using ProjectFunction =
+    std::optional<ProjectedEntity> (*)(
+        ir::EntityRef node,
+        ReadIntentFlow& intents);
+```
+
+The projector may query tree and node views but cannot mutate the document.
+
+An operation registration names one `TypeId` and a list of operation handlers:
+
+```C++
+struct TypeOperationRegistration {
+    ir::OperationKind kind;
+    TypeOperationHandler handle;
+};
+
+struct OperationRegistration {
+    std::string plugin_id;
+    std::string type_id;
+    std::vector<TypeOperationRegistration> handlers;
+};
+```
+
+The Basic, Box, and Match DLLs register projectors and intent-only handlers. Basic's
+seven `create ...` forms are ordinary `UserWriteFn` commands that parse their
+arguments and emit closed `CreateNode` plus `WriteProperty` operations.
+
+The runtime is atomic per module. Invalid facets, reserved/duplicate command names,
+invalid `(TypeId, OperationKind)` pairs, duplicate type handlers, or an ABI mismatch
+reject the module before any registration is published.
 
 ## Backend dispatch
 
-Below the interpreter, dispatch follows the existing typed backend shapes.
+The backend keeps its own closed vocabulary in `Protocol/`: `Intent`, `View`, `Event`,
+`Refusal`, and `Outcome`. These values never cross into Ui.
 
-The Planner routes a backend `Intent` to:
+The Planner routes an `Intent` to:
 
-- viewing through Model or the configurable tree projector;
-- changing through Editor;
-- file and context work through FileSystem;
-- history navigation through Editor and Model checkouts;
-- display-only zoom through Planner-owned state.
+- Model for views;
+- Editor for tree changes and history navigation;
+- FileSystem for file and context work.
 
-The Editor and FileSystem use `variant + std::visit + handle<T>`. A new backend intent
-without a route reaches an intentional `static_assert`; there is no silent default.
-Editor changes are transactions committed once, or not at all when a refusal or
-exception occurs.
+Editor, FileSystem, and Planner use `variant + std::visit + handle<T>`. A missing
+backend handler reaches a primary-template `static_assert`.
 
-The backend outcomes carry structured data rather than prose:
+The interpreter translates backend views, events, history, and refusals into
+`ir::Result`; `Ui/src/Rendering.cc` owns the user-facing wording.
 
-- `View` for reads;
-- `Event` for successful changes;
-- `Refusal` for a typed reason nothing changed.
+## Core command map
 
-The interpreter translates those into IR reports and failures. `Ui/src/Rendering.cc` is
-the only layer that turns IR into English.
-
-## Core instructions
-
-| instruction | frontend operation | backend owner |
+| instruction | frontend command seam | primary IR |
 | --- | --- | --- |
-| `tree [id]` | `ShowTree` | Planner/Model |
-| `show <id>` | `Show` | Planner/Model |
-| `history [n]` | `ShowHistory` | Editor history |
-| `zoom <factor>` | `Zoom` | Planner view state |
-| `canvas <w> [h]` | `SetCanvas` | Editor/Model baseline |
-| `create rect ...` | `CreateRect` | Editor transaction |
-| `create circle ...` | `CreateCircle` | Editor transaction |
-| `create ellipse ...` | `CreateEllipse` | Editor transaction |
-| `create line ...` | `CreateLine` | Editor transaction |
-| `create polygon ...` | `CreatePolygon` | Editor transaction |
-| `create text ...` | `CreateText` | Editor transaction |
-| `create g ...` | `CreateGroup` | Editor transaction |
-| `create box ...` | `ExtensionOperation` | box operation plugin |
-| `create match ...` | `ExtensionOperation` | match operation plugin |
-| `delete <id>` | `Delete` | Editor transaction |
-| `move <id> ...` | `Move` | Editor transaction |
-| `scale <id> ...` | `ScaleBy` | Editor transaction |
-| `set <id> <attribute> <value>` | generic `SetProperty` | target operation plugin, then core attribute translation |
-| `group ...` | `Group` | Editor transaction |
-| `ungroup ...` | `Ungroup` | Editor transaction |
-| `addto ...` | `AddTo` | Editor transaction |
-| `front` / `back` | `Front` / `Back` | Editor transaction |
-| `undo` / `redo` | `Undo` / `Redo` | Editor history |
-| `checkout ...` | `Checkout` | Editor history |
-| `init`, `read`, `save` | file operations | FileSystem/Model |
+| `tree [id]` | ReadFn | `Show` + `ShowChildren` + `Brief` |
+| `show <id>` | ReadFn | `Show` + `Brief` |
+| `history [n]` | OneShot | `ShowHistory` |
+| `zoom <factor>` | Ui native | none |
+| `canvas <w> [h]` | OneShot | `SetCanvas` |
+| `create rect/circle/ellipse/line/polygon/text/g ...` | Basic `UserWriteFn` | `CreateNode` + `WriteProperty` |
+| `create box ...` | Box `UserWriteFn` | several closed IR writes |
+| `create match ...` | Match `UserWriteFn` | several closed IR writes |
+| `delete <id>` | OneShot | `Delete` |
+| `move <id> ...` | OneShot | `Move` |
+| `scale <id> ...` | OneShot | `ScaleBy` |
+| `set <id> <attribute> <value>` | OneShot | `SetProperty` |
+| `group ...` | OneShot | `Group` |
+| `ungroup ...` | OneShot | `Ungroup` |
+| `addto ...` | OneShot | `AddTo` |
+| `front` / `back` | OneShot | `Front` / `Back` |
+| `undo` / `redo` | OneShot | `Undo` / `Redo` |
+| `checkout ...` | OneShot | `Checkout` |
+| `init`, `read`, `save` | OneShot | file operations |
+| `dir` | OneShot | `ListDirectory` |
 
-Every core create accepts `in <gid>`. Without it, the new element is the last root child.
-A node is named by its SVG id; `/` or `svg` names the root. Backend handles never enter
-the frontend operation language.
+Type-specific rows resolve the projected type before invoking the registered handler.
+The type handler is responsible for translating the semantic operation into intents;
+it cannot substitute a different frontend command.
 
-## Data projection
+## Projection
 
-Every backend SVG node gets a standard frontend projection. Shapes, containers, and text
-become standard `svg:<kind>` entities with typed properties. This keeps ordinary SVG data
-inside the same IR path as plugin-defined entities.
+The interpreter builds a transient projection index from the current backend tree:
 
-A data plugin may replace that projection for an anchor node. It returns a virtual
-entity and a list of hidden backend children. Plugin order is deterministic. A hidden
-child and all of its descendants are removed from frontend tree views and cannot be
-resolved as operation targets. The fallback standard projection still has access to the
-generic group property `data-kind`.
+1. A storage-independent raw projection creates an entity for every SVG node.
+2. A data plugin may replace the projection for its anchor node using
+   `ReadIntentFlow`.
+3. The plugin may mark owned backend children as hidden.
+4. Hidden children and descendants are excluded from projected `show` views and target
+   lookup. `tree` opts into raw `Show`, `ShowChildren`, and `Brief` operations, so it
+   always reports the stored SVG node structure.
 
-Projection is recomputed after every query and every backend document change. Undo, redo,
-checkout, save, read, and restart do not preserve a separate frontend model, so they
-cannot leave virtual identity state behind.
+Projection is recomputed after queries and document changes. Undo, redo, checkout,
+save/read, and restart do not preserve a second frontend model.
 
-## The box
+There is no frontend `ShowTree` operation. `ir::read_tree(ReadFlow&, root)` is a
+read-command helper that explicitly emits `Show`, `Brief`, and `ShowChildren`
+operations. `Show` obtains one node, `ShowChildren` obtains one direct level in saved
+document order, and `Brief` is the single path that runs brief contributors. Recursion
+therefore belongs to the command layer, while every interpreter handler remains a
+terminal IR -> Intent translation.
 
-`Plugins/Box` is the first data and operation plugin:
+`read_node(ReadFlow&, id)` uses the same `Show` and `Brief` operations for `show`.
+Neither `tree` nor `show` owns a second brief generator or recursively invokes a
+handler. Model children remain a `std::generator<Id>` over the linked sibling chain,
+and the command helper consumes each returned level in order.
 
-```text
-g#status data-kind="box"
-  rect#status-rect
-  text#status-label
-```
+## Brief contributors
 
-The frontend sees one `svg-editor.box` entity with id `status`; the rectangle and label
-are hidden. `create box` writes the four backend edits
-`CreateGroup`, `SetModelKind`, `CreateRect`, and `CreateText` in one atomic commit.
-`SetModelKind` is backend-only and is not in the frontend operation protocol.
+Node text is assembled at the interpreter's projection boundary, after the backend
+rows have been translated to frontend entities. The core contributes the entity name,
+and registered brief contributors append their own fragments in registration order.
+Each contributor returns `std::generator<std::string>`, so a plugin may emit zero, one,
+or several pieces without building an intermediate container.
 
-Box property assignments reach one plugin hook, which maps each tag and value to concrete
-backend fields:
+The interpreter skips empty or whitespace-only fragments and joins the remaining
+fragments with exactly one space. A contributor therefore does not need to know
+whether another contributor exists, and an empty contribution adds neither text nor a
+separator. The resulting single `brief` string is stored in IR; Ui renders that string
+and does not know which plugin supplied each part.
 
-- outline: `x`, `y`, `w`/`width`, `h`/`height`;
-- label: `text`/`content`/`label`;
-- fill: group and outline;
-- structure: move, scale, add-to, front, back, delete, group;
-- group attributes: transform, opacity, class, stroke;
-- pass-through: history, file, canvas, zoom;
-- refusal: unsupported properties and ungroup.
+Basic contributes ordinary SVG property details, Box adds `(box)` to the virtual entity
+or its raw group anchor, and Match adds `(match)`. A global brief contributor in
+`star.dll` uses `HasChanged` and appends a trailing `*` when the row or its direct
+non-SVG character content has an unsaved predecessor.
 
-If an SVG contains a marked group but no label, the box is still projected with the
-properties it has. A label edit returns a typed plugin failure, while a fill edit can
-still update the available group and outline. Without the box plugin, `create box` is an
-unknown shape kind and a marked group is an ordinary visible `g`.
+## The box and match
 
-## The match
+`Plugins/Box` registers `svg-editor.box` and the command phrase `create box`.
+Its WriteFn creates the marked group, rectangle, text, and requested properties in one
+flow. Its projector exposes one compact entity and hides the owned children.
 
-`Plugins/Match` projects this backend anchor as one `svg-editor.match` entity:
+`Plugins/Match` similarly registers `svg-editor.match` and `create match`. A
+`body-length` property update emits the required body `y` and `h` intents together, so
+the body bottom remains at the anchor.
 
-```text
-g#m data-kind="match" transform="translate(10 20)"
-  circle#m-head  cx=0 cy=0 r=1 fill=red
-  rect#m-body    x=-0.5 y=-3 width=1 height=3 fill=yellow
-```
+For both plugins, `set` remains one generic `SetProperty` IR operation. Projection
+selects the virtual type, and the matching `SetProperty` handler distributes the
+property intents. An unknown property or missing handler is a final plugin failure.
 
-`create match m 10 20` writes the group, marker, transform, circle, and rectangle in one
-commit. The two children are hidden from frontend tree, show, and target resolution. The
-visible entity has two plugin-owned size properties:
+## History and failure
 
-- `head-radius`: red circle radius, default `1`;
-- `body-length`: yellow rectangle height, default `3`.
+History remains backend-owned. Undo, redo, and checkout replay the backend event and
+the interpreter rebuilds projections from the selected tree.
 
-`set m head-radius R` changes only the circle. `set m body-length L` changes both the
-rectangle height and its negative top edge so the bottom remains at the group anchor.
-The same hook handles the match's ordinary `class` and `opacity` properties, so exported
-data properties do not have a separate operation path. Both sizes must be greater than
-zero. Unknown properties, ungroup, and malformed values return typed plugin failures.
-Move, scale, delete, grouping, ordering, add-to, history, file,
-canvas, and zoom use the same generic operations as other virtual entities.
+Failure is atomic at the outermost command or operation boundary:
 
-## Runtime commands
+- a read-only command cannot mutate;
+- a failed intent stops the handler and rolls back earlier intents;
+- a later IR failure or exception rolls back earlier writes;
+- a missing type operation handler is a final typed failure;
+- plugin exceptions are caught at the runtime/interpreter boundary.
 
-A DLL may export command, data, and operation registrations independently. The loader
-stages all of them before publishing any. Command callbacks receive an IR-only
-`PluginSession`:
-
-```C++
-ir::TreeView tree();
-std::optional<ir::Entity> entity(std::string_view id);
-std::optional<ir::Entity> parent(std::string_view id);
-ir::Result submit(const operation::Operation&);
-```
-
-This is the supported plugin-facing API. Command plugins do not dispatch backend
-intents or construct backend transactions. Their requests re-enter the interpreter as
-frontend operations.
-
-The ABI is `5`. Plugins link `SvgEditor::PluginApi`, use the same toolchain as the host,
-and are loaded from the executable-adjacent `plugins` directory. Registration
-exceptions, bad ABI versions, malformed schemas, invalid ids, and reserved operation
-phrases reject the current module without unloading or corrupting earlier plugins.
-
-See [Plugins.md](Plugins.md) for the full registration and projection API.
-
-## Rendering
-
-IR rendering is generic. Ui does not know plugin-owned types or read backend DOM payloads. It
-renders:
-
-- tree rows from `ir::TreeView`;
-- one entity and optional parent from `ir::NodeView`;
-- history and zoom views;
-- text reports;
-- typed failures.
-
-A plugin failure is rendered as:
-
-```text
-error: plugin "<plugin-id>": <message>
-```
-
-The owner, failure code, result kind, and message remain available to a graphical
-frontend; the CLI only chooses the sentence form.
-
-## Session example
-
-```text
-svg> init
-canvas 800x600 created
-svg> create box status 10 20 120 40 "Ready" #00ff00
-box#status created
-svg> tree
-svg (800 x 600 user units)
-└── box#status  x=10 y=20 w=120 h=40 fill=#00ff00 label=Ready
-svg> set status content "Updated"
-box#status updated: text="Updated"
-svg> show status-rect
-error: no such shape: status-rect
-```
-
-The SVG file still contains the group, rectangle, label text, and marker. The frontend
-tree contains neither hidden child id.
-
-## History and failures
-
-History and undo/redo are backend-owned. The interpreter snapshots their visible reports
-and reprojects the current backend tree after every checkout. A plugin summary becomes
-the report for the commit it created, including when undo or redo replays that commit.
-
-The frontend failure vocabulary covers ordinary backend refusals plus plugin failures.
-Backend exception text never becomes a separate frontend protocol type. Parse,
-translation, projection, and command exceptions are contained at the plugin boundary and
-returned as typed failures. A failure never commits a partial tree change.
+The resulting `ir::Failure` carries an owner, code, result kind, and message. Ui
+rendering decides how that typed failure is presented to the user.

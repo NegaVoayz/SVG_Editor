@@ -1,11 +1,12 @@
 # SVG Editor
 
-An SVG editor built as a small pipeline: the text front end parses an instruction
-into a frontend operation, the interpreter projects data and translates that operation,
-and the Planner decides what backend work it means. Model serves views, the Editor serves
-tree edits, and FileSystem serves file and context operations. The
-design is split by role: [Structure.md](Structure.md) is the overview and dependency map,
-[Pipeline.md](Pipeline.md) covers the vocabulary and command path, and
+An SVG editor built as a small pipeline: the text front end invokes an open user
+command, that command emits zero or more closed frontend IR operations, and the
+interpreter either handles them itself or asks the target type's registered handler to
+translate them into closed backend intents. Model serves views, the Editor serves tree
+edits, and FileSystem serves file and context operations. The design is split by role:
+[Structure.md](Structure.md) is the overview and dependency map,
+[Pipeline.md](Pipeline.md) covers the command, IR, Intent, and transaction path, and
 [Model.md](Model.md) covers the tree, history and storage costs.
 [Plugins.md](Plugins.md) defines the frontend IR, interpreter plugins, and runtime DLL ABI
 and loading rules. The submission record is
@@ -27,8 +28,8 @@ archive is published and built.
 
 ```sh
 cmake --preset default
-cmake --build --preset default
-ctest --preset default
+cmake --build --preset default -- -j 16
+ctest --preset default --output-on-failure -j 16
 ```
 
 The first configure fetches MVCCHive and tinyxml2 at the versions pinned in
@@ -38,8 +39,8 @@ matching `FETCHCONTENT_SOURCE_DIR_*` variable avoids a download:
 ```sh
 # uses ../MVCCHive as it is; tinyxml2 still needs a package or local source
 cmake --preset local-dep
-cmake --build --preset local-dep
-ctest --preset local-dep
+cmake --build --preset local-dep -- -j 16
+ctest --preset local-dep --output-on-failure -j 16
 ```
 
 `release` is the same as `default` with `CMAKE_BUILD_TYPE=Release`. To move the
@@ -53,8 +54,8 @@ cmake --preset default \
   -DSVG_EDITOR_TINYXML2_TAG=11.0.0
 ```
 
-The normal build also creates `Ui/plugins/stats.dll`, `Ui/plugins/box.dll`, and
-`Ui/plugins/match.dll` beside the executable. Plugin
+The normal build also creates `Ui/plugins/stats.dll`, `Ui/plugins/star.dll`,
+`Ui/plugins/box.dll`, and `Ui/plugins/match.dll` beside the executable. Plugin
 modules must be built with the same C++ toolchain as the host.
 
 ## Running
@@ -81,9 +82,9 @@ named one: a default root insertion is `g#markers created`, while an explicit po
 example. The factor must be finite and positive. Zoom is view state: it can be set before
 `init` or `read`, changes no node, and adds no commit to `history`.
 
-`init` makes an empty one, and `read` makes one from a file. Before either, every
-pipeline command is refused with `error: no document. use 'init' or 'read' first`;
-`help` is answered by the front end itself and still works.
+`init` makes an empty document, and `read` makes one from a file. Before either,
+document commands are refused with `error: no document. use 'init' or 'read' first`;
+`help` and `dir` are answered without a document.
 
 ```
 svg> init
@@ -132,21 +133,35 @@ The instructions are:
 | `init [w] [h]`                                  | a fresh document, 800x600 by default                       |
 | `read <file.svg>`                               | read a document                                            |
 | `save [file.svg]`                               | write it, where it was read from by default                |
+| `dir`                                           | list the process's current directory                       |
 | `help` / `exit`                                 | show the command list / leave the editor                   |
 
-`stats` is a command plugin; `box` and `match` are combined data/operation plugins. The CLI
-tokenizes a line once, checks registered multi-word operation phrases such as
-`create box`, then resolves built-in words, and otherwise asks the automatically loaded
-command registry. Plugins placed in the directory next to `svg-editor.exe` appear in
-`help`; malformed DLLs and invalid registrations produce warnings without preventing the
-editor or other plugins from running. `SVG_EDITOR_PLUGINS_DIR` overrides the directory,
-which is useful for checking behavior with no plugins. See [Plugins.md](Plugins.md) for
-the ABI, IR session, registration rules, and projections.
+`dir` lists the direct children of the CLI process's current working directory. It
+does not use the last read or save path and does not change the worktree, document,
+source path, dirty state, or history. Directories are printed first, then ordinary
+files, then other entries; each group is sorted by UTF-8 name bytes. A symbolic link is
+classified by its target without descending into a linked directory: a link to a
+directory prints `[DIR]`, a link to a regular file prints `[FILE]`, and a broken link or
+another special entry prints `[OTHER]`. Hidden entries are included, `.` and `..` are not,
+and an empty directory prints `(empty directory)`. `dir` takes no path arguments; a
+listing failure prints `error: cannot read directory: <absolute-current-path>` and leaves
+the session ready for the next instruction.
 
-Every `set` line becomes the same frontend assignment carrying an entity id, property tag,
-and original value text. The interpreter first asks the target type's plugin and only then
-applies its core SVG property parser, so standard and plugin-owned properties share one
-path.
+`stats` is a read-command plugin; `box` and `match` are combined data/command/type-handler
+plugins. Core document commands and plugin commands share one registry with
+read/write/one-shot capability variants. The CLI tokenizes a line once, checks registered
+multi-word phrases such as `create box`, and otherwise reports an unknown command.
+Plugins placed in the directory next to `svg-editor.exe` appear in `help`; malformed DLLs
+and invalid registrations are rejected without preventing the editor or other plugins
+from running. `SVG_EDITOR_PLUGINS_DIR` overrides the directory, which is useful for
+checking behavior with no plugins. See [Plugins.md](Plugins.md) for the ABI, command
+flows, closed IR, Intent-only handlers, and projections.
+
+Every `set` line becomes the same closed `SetProperty` frontend operation carrying an
+entity id, property tag, and original value text. The interpreter resolves the projected
+type and invokes its registered `SetProperty` handler. Basic parses ordinary SVG fields;
+Box and Match map their virtual properties to owned backend fields. A missing or unknown
+type handler is a final failure and never falls back to `base_type`.
 
 Every `create` also takes `in <gid>`, which is where the element goes: without it, the
 element is the last child of the root. A node is named by its SVG id; `/` or `svg` names
@@ -157,17 +172,20 @@ The hive's internal handle is not part of the command language.
 A box is a virtual frontend entity supplied by `box.dll`. It is one instruction and one
 history entry even though the backend stores three ordinary elements. `status-rect` and
 `status-label` are owned children of `g#status`, which carries `data-kind="box"`.
-`tree` and `show` expose one `box#status` entity and hide those backend children.
+`tree` always follows the stored SVG structure, so it shows `g#status`, `status-rect`,
+and `status-label`. `show status` exposes the virtual `box#status` entity. The
+`data-kind` value remains in the stored SVG to reconstruct the virtual type; `box.dll`
+adds `(box)` to the raw anchor row.
 Reading an SVG reconstructs the same virtual box without interpreter-maintained identity
 state. Setting the box's fill updates its group and outline together, while `x`, `y`,
 `width`, `height`, `text`, `content`, and `label` edit the outline or label. A box cannot
 be ungrouped and unsupported properties return typed plugin errors. If the label child is
 missing, a text edit is refused by the plugin rather than falling through to a backend
 selector error. Without `box.dll`, a marked group is just an ordinary `g` with visible
-children and its `data-kind` property.
+children, and the ordinary generic brief may show its `data-kind` property.
 
 A match is a virtual frontend entity supplied by `match.dll`. `create match m 10 20`
-writes one marked group, a red circle, and a yellow rectangle in one backend transaction.
+writes one marked group, a red circle, and a yellow rectangle in one transaction flow.
 The circle defaults to radius `1`; the rectangle is `(-0.5,0)` to `(0.5,-3)` in the
 group's local coordinates. The frontend exposes one `match#m` entity with typed
 `head-radius` and `body-length` properties:
@@ -367,27 +385,27 @@ the accepted syntax. The root keeps its `xmlns` and `viewBox`; text elements kee
 | `SvgEditor::Model`  | `Model/`            | MVCCHive                           |
 | `SvgEditor::FileSystem` | `FileSystem/`   | Model, Protocol, tinyxml2          |
 | `SvgEditor::Protocol`   | `Protocol/`     | Model; backend-only vocabulary     |
-| `SvgEditor::Ir`         | `Ir/`           | Model values; frontend data protocol |
-| `SvgEditor::Operation`  | `Operation/`    | Ir; frontend operation protocol    |
+| `SvgEditor::Ir`         | `Ir/`           | Model values; frontend data, operations, flows and results |
 | `SvgEditor::Editor` | `Editor/`           | Model, Protocol                    |
 | `SvgEditor::Planner`| `Planner/`          | Model, Editor, FileSystem, Protocol |
-| `SvgEditor::Interpreter` | `Interpreter/` | Ir, Operation, Planner             |
+| `SvgEditor::Interpreter` | `Interpreter/` | Ir, Planner                        |
 | `SvgEditor::Plugin` | `Plugin/`           | PluginApi, Interpreter             |
-| `SvgEditor::PluginApi` | `Plugin/`        | Ir, Operation, Interpreter API     |
-| `SvgEditor::Ui`     | `Ui/`               | Ir, Operation, Interpreter         |
+| `SvgEditor::PluginApi` | `Plugin/`        | Ir, Interpreter API                |
+| `SvgEditor::Ui`     | `Ui/`               | Ir, Interpreter                    |
 | `Cli`               | `Ui/`               | Ui, Interpreter, Plugin, Model, FileSystem |
 
-`Ui/` holds the text front end: the instruction syntax, the value syntax, the explicit
-core-command registry, and a library that a test can link. Each basic verb registers from
-its own module, while `create` and `set` keep their nested syntax tables. `Cli` is the small
-executable around it and the composition root: it owns the document, constructs Editor and
-FileSystem, gives Planner to the Interpreter, and loads plugins into both the command and
-interpreter registries. What it must not do is decide what an instruction means.
+`Ui/` holds the text front end, value syntax, native directives, core command
+adapters, and rendering. Basic owns the ordinary SVG `create` commands and type-specific
+`set` interpretation. `Cli` is the small executable around it and the composition root:
+it owns the document, constructs Editor and FileSystem, gives Planner to the Interpreter,
+and loads commands, data, and operation handlers into their registries. What it must not
+do is decide what an instruction means.
 
 The CLI links `SvgEditor::Plugin`, which loads DLLs from the executable-adjacent `plugins`
-directory. Command callbacks receive an IR-only `PluginSession`; data callbacks receive a
-guarded backend projection session; operation callbacks translate frontend operations into
-backend intents. The plugin API is header-only so a plugin does not need host imports.
+directory. Read command callbacks receive `ir::ReadFlow`, write callbacks receive
+`ir::Flow`, projectors receive `ReadIntentFlow`, and type handlers receive `IntentFlow`.
+No plugin receives a backend handle, mutable frontend model, or nested transaction. The
+plugin API is header-only so a plugin does not need host imports.
 
 Only `Model/` may *use* MVCCHive: its transactions, commit ids and virtual ids are
 Model's business, and an edit or a read from any other module goes through Model's

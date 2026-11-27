@@ -13,9 +13,10 @@ Model shows two faces on purpose:
 // viewing: never moves the history, and never writes
 Id root() const;
 std::optional<Node> node(Id id) const;
-std::vector<Id> children(Id parent) const;
+std::generator<Id> children(Id parent) const;
 std::optional<Id> parent(Id node) const;
 std::optional<Id> find(std::string_view svg_id) const;
+bool has_previous_version(Id id) const;
 std::size_t element_count() const;
 
 // editing: one user intent, one undoable block
@@ -46,6 +47,12 @@ void clear_history();                                // the tree stays and becom
 `element_count()` counts the SVG elements below the root. Character data is not an
 element, and the root `<svg>` is the document rather than one of its own elements; the
 same count is what `read` and `save` report.
+
+`children(parent)` yields direct child ids lazily in document order. Model stores the
+first and last child endpoints plus each node's previous/next sibling links, so the
+generator walks the same sibling chain that edits and SVG loading maintain. The order
+produced from this linked representation is therefore the saved document order; it is
+not an independently sorted edge-table result that could disagree with the file.
 
 A `Transaction` is an RAII handle. The ops are applied to the tree as they come,
 and the destruction without `commit()` rolls the whole thing back, so an edit that
@@ -301,6 +308,13 @@ One process can therefore hold a document without moving its arena, but a
 document manager cannot use a growing `std::vector<Document>` as its storage.
 
 The number of user edits is `depth()`; `position()` is where the checkout stands.
+`has_previous_version(id)` asks the current snapshot whether the visible row has an
+older retained version. It does not copy the payload or compare values. Newly inserted
+rows are therefore unchanged, a payload or link update makes that row changed, and
+undoing to the retained baseline or clearing history makes it unchanged again. The
+query is per stored row: a structural edit may mark the requested child, a parent whose
+child endpoints changed, and neighbouring siblings whose links changed.
+
 Undo and redo return `TouchedNodes`: one entry per changed virtual id with a
 `TouchedKind` of `Insert`, `Update`, or `Remove`. The ids come from the hive's
 public `diffs(commit_id)`, and the kind comes directly from `DiffKind`,

@@ -7,9 +7,9 @@ and documentation checks. A change is complete only when all four agree.
 
 | layer | what it proves | representative targets |
 | --- | --- | --- |
-| Compile-time structure | every closed backend variant has a route or renderer; missing payload, attribute, or intent cases fail the build with `-Werror` or `/WX` | `static_assert` sites in Protocol, Model, Editor, FileSystem and Ui |
+| Compile-time structure | every closed IR, backend intent, payload, attribute, and render path is exhaustively handled; missing cases fail the build with `-Werror` or `/WX` | `static_assert` sites in Ir, Protocol, Model, Editor, FileSystem and Ui |
 | Unit tests | IR schema/value validation, operation parsing, generic IR rendering, value parsing, geometry, transforms, storage, history and SVG round trips | `ir`, `interpreter`, `rendering`, `svg_io`, `file_system` |
-| Integration tests | frontend operations reach the interpreter, plugins translate them, and backend edits preserve atomicity | `pipeline`, `create_atomicity`, `transaction_atomicity`, `plugin_batch`, `interpreter_box`, `interpreter_match` |
+| Integration tests | open user commands emit closed IR, type handlers emit Intent values, and transaction flows preserve read/write capability and atomicity | `pipeline`, `create_atomicity`, `transaction_atomicity`, `flow`, `interpreter_box`, `interpreter_match` |
 | Command/plugin tests | compiled core registration, DLL discovery, ABI checks, staged registration failure policy, duplicate precedence, IR command sessions and runtime failures | `core_commands`, `plugin_runtime` |
 | CLI tests | documented command chains, exact structured output, refusals, files and exit behavior | the `cli_*` registrations in CTest |
 | Architecture checks | MVCCHive stays in Model, tinyxml2 stays in FileSystem, and plugin-backed shape behavior stays in its plugin and generic tests | `layering` |
@@ -25,10 +25,10 @@ round trips.
 
 | metric | recorded value |
 | --- | ---: |
-| Source commits at the validated snapshot | 187 |
-| CTest registrations | 148 |
-| static_assert occurrences | 61 |
-| source files containing static_assert | 21 |
+| Source commits at the validated snapshot | 189 |
+| CTest registrations | 155 |
+| static_assert occurrences | 77 |
+| source files containing static_assert | 22 |
 
 The `consistency` test recomputes these values. A mismatch fails the suite so the recorded
 facts cannot silently drift.
@@ -65,10 +65,10 @@ the project.
 - Do not commit with compiler warnings; warnings are errors for project sources.
 - Do not accept a new user-facing command without parser, rendering and CLI coverage.
 - Do not accept a new frontend type without IR projection and schema validation.
-- Do not accept a new operation plugin without pass/refuse/translate/report coverage and
-  an atomic batch failure case.
-- Do not add a plugin type whose exported properties bypass its `SetProperty` hook; test
-  plugin-owned and ordinary properties through the same interpreter path.
+- Do not accept a new `(TypeId, OperationKind)` handler without positive coverage and
+  rollback after a later intent or command failure.
+- Do not add a plugin type whose exported properties bypass its `SetProperty` handler;
+  test plugin-owned and ordinary properties through the same closed IR path.
 - Do not accept a tree edit without an undo/redo atomicity check for the affected verb.
 - Do not accept an SVG subset change without reader and writer round-trip coverage.
 - Do not weaken exhaustive dispatch or compile-time assertions to make a new case build.
