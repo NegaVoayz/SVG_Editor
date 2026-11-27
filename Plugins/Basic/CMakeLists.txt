@@ -4,6 +4,7 @@ add_library(SvgEditorBasicPlugin MODULE
     BasicCreate.cc
     BasicData.cc
     BasicSet.cc
+    BasicSetSupport.cc
     BasicTypes.cc)
 set_target_properties(SvgEditorBasicPlugin PROPERTIES
     PREFIX ""

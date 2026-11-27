@@ -45,6 +45,11 @@ private:
     };
 
     [[nodiscard]] bool reserved(std::string_view name) const;
+    bool load_registrations(RegisterFunction register_commands,
+                            RegisterDataFunction register_data,
+                            RegisterOperationsFunction register_operations,
+                            RegisterBriefsFunction register_briefs,
+                            const std::filesystem::path& path);
 
     interpreter::Interpreter& interpreter_;
     std::vector<std::string> reserved_names_;

@@ -20,9 +20,16 @@
 // next question. The kinds themselves come back through the primary template, which is
 // what asks for a builder by name.
 template<> Outcome Editor::handle<Create>(const Create& intent);
-
-// Create.cc: the generic primitive a translator emits after its DLL has defined the type.
-template<> Outcome Editor::handle<CreateNode>(const CreateNode& intent);
+template<> Outcome Editor::handle<CreateRect>(const CreateRect& intent);
+template<> Outcome Editor::handle<CreateCircle>(const CreateCircle& intent);
+template<> Outcome Editor::handle<CreateEllipse>(const CreateEllipse& intent);
+template<> Outcome Editor::handle<CreateLine>(const CreateLine& intent);
+template<> Outcome Editor::handle<CreatePolygon>(const CreatePolygon& intent);
+template<> Outcome Editor::handle<CreateText>(const CreateText& intent);
+template<> Outcome Editor::handle<CreateGroup>(const CreateGroup& intent);
+template<> Outcome Editor::handle<CreateContainer>(const CreateContainer& intent);
+template<> Outcome Editor::handle<CreateTextContainer>(
+    const CreateTextContainer& intent);
 
 // Structure.cc: where a node sits, and whether it is there at all.
 template<> Outcome Editor::handle<Delete>(const Delete& intent);
@@ -43,9 +50,6 @@ template<> Outcome Editor::handle<Set>(const Set& intent);
 
 // Set.cc also owns the backend-only metadata operation used by interpreter plugins.
 template<> Outcome Editor::handle<SetModelKind>(const SetModelKind& intent);
-
-// Set.cc: the type-erased field primitive emitted by an operation DLL through a flow.
-template<> Outcome Editor::handle<SetField>(const SetField& intent);
 
 // History.cc: the edits that are not of the tree at all.
 template<> Outcome Editor::handle<Undo>(const Undo& intent);

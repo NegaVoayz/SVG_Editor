@@ -1,21 +1,26 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
+#include <functional>
 #include <generator>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "Intent.hh"
 #include "Ir.hh"
+#include "IrValidation.hh"
 #include "Operation.hh"
 #include "Outcome.hh"
+#include "SetRegistration.hh"
 
 namespace svg_editor::interpreter {
 
@@ -72,7 +77,7 @@ struct TargetContext {
     std::optional<ir::Entity> parent;
 };
 
-using ProjectFunction = std::optional<ProjectedEntity> (*)(
+using ProjectFunction = std::expected<ProjectedEntity, ir::Failure> (*)(
     ir::EntityRef node, ReadIntentFlow& flow);
 
 using TypeOperationHandler = ir::Result (*)(
@@ -87,9 +92,23 @@ struct TypeOperationRegistration {
     TypeOperationHandler handle = nullptr;
 };
 
+struct ProjectionSelector {
+    DataKind data_kind;
+
+    friend bool operator==(const ProjectionSelector&,
+                           const ProjectionSelector&) = default;
+};
+
+struct ProjectionSelectorHash {
+    [[nodiscard]] std::size_t operator()(const ProjectionSelector& value) const noexcept {
+        return DataKindHash{}(value.data_kind);
+    }
+};
+
 struct DataRegistration {
     std::string plugin_id;
     ir::TypeDescriptor descriptor;
+    std::optional<DataKind> data_kind;
     ProjectFunction project = nullptr;
 };
 
@@ -132,6 +151,7 @@ public:
 
 private:
     std::vector<DataRegistration> registrations_;
+    std::unordered_set<ProjectionSelector, ProjectionSelectorHash> selectors_;
     std::vector<std::string> warnings_;
 };
 
@@ -172,8 +192,15 @@ inline bool DataPluginSet::add(DataRegistration registration) {
         warnings_.push_back("data registration has no plugin id");
         return false;
     }
-    if (registration.project == nullptr) {
-        warnings_.push_back("incomplete data registration for " +
+    const bool projected = registration.project != nullptr;
+    if (registration.data_kind.has_value() != projected) {
+        warnings_.push_back(
+            projected ? "data projector has no data-kind selector"
+                      : "data-kind selector has no projector");
+        return false;
+    }
+    if (projected && registration.descriptor.base_type != "svg:g") {
+        warnings_.push_back("invalid projection selector for " +
                             registration.descriptor.id);
         return false;
     }
@@ -186,6 +213,14 @@ inline bool DataPluginSet::add(DataRegistration registration) {
         if (existing.descriptor.id == registration.descriptor.id) {
             warnings_.push_back("duplicate frontend type '" +
                                 registration.descriptor.id + "'");
+            return false;
+        }
+    }
+    if (projected) {
+        const ProjectionSelector selector{*registration.data_kind};
+        if (!selectors_.insert(selector).second) {
+            warnings_.push_back("duplicate projection selector '" +
+                                selector.data_kind.value() + "'");
             return false;
         }
     }

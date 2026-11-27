@@ -1,7 +1,17 @@
 # The integration test drives the pipeline the way a front end does: one typed
 # intent goes in at the Planner and is served by Model or by the Editor. Parsing is
 # not in here - that is the text front end's, and it has its own test.
-add_executable(pipeline_test pipeline_test.cc)
+add_executable(pipeline_test
+    pipeline_test.cc
+    pipeline_test_context.cc
+    pipeline_test_core.cc
+    pipeline_test_edit.cc
+    pipeline_test_history.cc
+    pipeline_test_history_extra.cc
+    pipeline_test_scopes.cc
+    pipeline_test_set.cc
+    pipeline_test_transforms.cc
+    pipeline_test_vocabulary.cc)
 target_link_libraries(pipeline_test PRIVATE SvgEditor::Planner SvgEditor::Warnings)
 # the "open a file that does exist" check needs the source tree by name, and the
 # build directory sits at a depth the test should not have to know about
@@ -33,7 +43,9 @@ add_test(NAME transaction_atomicity COMMAND transaction_atomicity_test)
 
 # Translator flows share one staged tree, may branch on earlier reads, and commit or roll
 # back exactly once at the top level.
-add_executable(flow_test flow_test.cc)
+add_executable(flow_test
+    flow_test.cc
+    flow_test_commands.cc)
 target_link_libraries(flow_test PRIVATE
     SvgEditor::Interpreter
     SvgEditor::Planner
@@ -54,7 +66,12 @@ add_custom_target(interpreter_test_plugins
     DEPENDS SvgEditorBasicPlugin SvgEditorBoxPlugin SvgEditorMatchPlugin
             SvgEditorStarPlugin)
 
-add_executable(interpreter_box_test interpreter_box_test.cc)
+add_executable(interpreter_box_test
+    interpreter_box_test.cc
+    interpreter_box_test_create.cc
+    interpreter_box_test_properties.cc
+    interpreter_box_test_structure.cc
+    interpreter_box_test_persistence.cc)
 target_compile_definitions(interpreter_box_test PRIVATE
     SVG_EDITOR_BOX_PLUGIN_DIR="${INTERPRETER_PLUGIN_DIR}"
     SVG_EDITOR_BOX_TEST_FILE="${CMAKE_CURRENT_BINARY_DIR}/interpreter_box.svg")
@@ -65,7 +82,11 @@ target_link_libraries(interpreter_box_test PRIVATE
 add_dependencies(interpreter_box_test interpreter_test_plugins)
 add_test(NAME interpreter_box COMMAND interpreter_box_test)
 
-add_executable(interpreter_match_test interpreter_match_test.cc)
+add_executable(interpreter_match_test
+    interpreter_match_test.cc
+    interpreter_match_test_create.cc
+    interpreter_match_test_properties.cc
+    interpreter_match_test_structure.cc)
 target_compile_definitions(interpreter_match_test PRIVATE
     SVG_EDITOR_MATCH_PLUGIN_DIR="${INTERPRETER_PLUGIN_DIR}"
     SVG_EDITOR_MATCH_TEST_FILE="${CMAKE_CURRENT_BINARY_DIR}/interpreter_match.svg")

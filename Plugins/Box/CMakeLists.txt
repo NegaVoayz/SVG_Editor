@@ -1,4 +1,8 @@
-add_library(SvgEditorBoxPlugin MODULE Box.cc)
+add_library(SvgEditorBoxPlugin MODULE
+    BoxCommand.cc
+    BoxPlugin.cc
+    BoxProjection.cc
+    BoxProperties.cc)
 set_target_properties(SvgEditorBoxPlugin PROPERTIES
     PREFIX ""
     OUTPUT_NAME "box")

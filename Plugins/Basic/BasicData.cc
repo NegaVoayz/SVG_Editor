@@ -260,19 +260,11 @@ const StringMap<FieldSet>& fields() {
     return values;
 }
 
-std::optional<interpreter::ProjectedEntity> project_basic(
-    ir::EntityRef, interpreter::ReadIntentFlow&) {
-    // The interpreter's standard projection already has the descriptor shape for
-    // ordinary SVG. Returning no replacement leaves that projection in effect and lets
-    // a later virtual-type projector claim a marked group.
-    return std::nullopt;
-}
-
 void register_group(interpreter::DataPluginSet& data,
                     const DescriptorMap& group) {
     for (const auto& [type, descriptor] : group) {
         if (!data.add(interpreter::DataRegistration{
-                std::string{plugin_id}, descriptor, &project_basic})) {
+                std::string{plugin_id}, descriptor, {}, nullptr})) {
             throw std::runtime_error("could not register SVG type " +
                                      std::string{type});
         }

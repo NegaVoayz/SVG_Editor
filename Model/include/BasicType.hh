@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -116,37 +117,52 @@ inline std::string exact_number_text(float value) {
 
 // Display formatting keeps ordinary notation and up to six decimal places. If that
 // would turn a present value into "0", the exact spelling is used instead.
+inline std::string drop_trailing_fraction_zeros(std::string text,
+                                                std::size_t decimal) {
+    while (text.size() > decimal + 1 && text.back() == '0') text.pop_back();
+    return text;
+}
+
+inline std::string drop_empty_fraction(std::string text,
+                                       std::size_t decimal) {
+    if (text.size() == decimal + 1) text.pop_back();
+    return text;
+}
+
+inline std::string trim_decimal(std::string text) {
+    const std::size_t decimal = text.find('.');
+    if (decimal == std::string::npos) return text;
+    return drop_empty_fraction(
+        drop_trailing_fraction_zeros(std::move(text), decimal), decimal);
+}
+
+inline bool display_zero_text(const std::string& text) {
+    return text == "0" || text == "-0";
+}
+
+inline std::string preserve_small_value(float value, const std::string& text) {
+    if (value == 0.0F) return text;
+    if (display_zero_text(text)) return exact_number_text(value);
+    return text;
+}
+
 inline std::string number_text(float value) {
     if (value == 0.0F) value = 0.0F;  // normalize negative zero
     char buffer[64];
     const std::to_chars_result written =
         std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed, 6);
     if (written.ec != std::errc{}) return exact_number_text(value);
-    std::string text(buffer, written.ptr);
-    const std::size_t decimal = text.find('.');
-    if (decimal != std::string::npos) {
-        while (text.back() == '0') text.pop_back();
-        if (text.back() == '.') text.pop_back();
-    }
-    if (value != 0.0F && (text == "0" || text == "-0")) return exact_number_text(value);
-    return text;
+    return preserve_small_value(value, trim_decimal(std::string(buffer, written.ptr)));
 }
 
 // The text a unit is written with, and nothing at all for a user unit: SVG writes that
 // one as the bare number. A value needs it; a place that displays two values together may
 // put one suffix inside that display, as the canvas does with "(600 x 480 px)".
 inline std::string_view unit_text(Length::Unit unit) {
-    switch (unit) {
-        case Length::Unit::UserUnit: return "";
-        case Length::Unit::Em: return "em";
-        case Length::Unit::Ex: return "ex";
-        case Length::Unit::Px: return "px";
-        case Length::Unit::Pt: return "pt";
-        case Length::Unit::Mm: return "mm";
-        case Length::Unit::Cm: return "cm";
-        case Length::Unit::In: return "in";
-    }
-    return "";
+    static constexpr std::array<std::string_view, 8> names{
+        "", "em", "ex", "px", "pt", "mm", "cm", "in"};
+    const auto index = static_cast<std::size_t>(unit);
+    return index < names.size() ? names[index] : std::string_view{};
 }
 
 // The display form of a length. Serialization uses svg_text() below so presentation

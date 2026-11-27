@@ -2,7 +2,7 @@ set(PLUGIN_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/plugins")
 file(MAKE_DIRECTORY "${PLUGIN_FIXTURE_DIR}")
 file(WRITE "${PLUGIN_FIXTURE_DIR}/badload.dll" "this is not a DLL")
 
-function(add_plugin_fixture target output commands second data operations bad)
+function(add_plugin_fixture target output commands second data operations bad type_id)
     add_library(${target} MODULE Fixture.cc)
     set_target_properties(${target} PROPERTIES
         PREFIX ""
@@ -15,24 +15,45 @@ function(add_plugin_fixture target output commands second data operations bad)
         FIXTURE_DATA=${data}
         FIXTURE_OPERATIONS=${operations}
         FIXTURE_BAD_REGISTRATION=${bad}
-        FIXTURE_TYPE="fixture.type")
+        FIXTURE_LATE_COMMAND_FAILURE=0
+        FIXTURE_TYPE="${type_id}")
     target_link_libraries(${target} PRIVATE SvgEditor::PluginApi SvgEditor::Warnings)
 endfunction()
 
 # Loaded in filename order. The first command module establishes the duplicate command's
 # value; the second proves first-wins. One module contributes only commands, one only data,
 # one only operations, and one all three halves through independent entry points.
-add_plugin_fixture(PluginFixtureCommands a_commands 1 0 0 0 0)
+add_plugin_fixture(PluginFixtureCommands a_commands 1 0 0 0 0 "fixture.type")
 
-add_plugin_fixture(PluginFixtureCommandsSecond b_commands 1 1 0 0 0)
+add_plugin_fixture(PluginFixtureCommandsSecond b_commands 1 1 0 0 0 "fixture.type")
 
-add_plugin_fixture(PluginFixtureData c_data 0 0 1 0 0)
+add_plugin_fixture(PluginFixtureData c_data 0 0 1 0 0 "fixture.type")
 
-add_plugin_fixture(PluginFixtureOperations d_operations 0 0 0 1 0)
+add_plugin_fixture(PluginFixtureOperations d_operations 0 0 0 1 0 "fixture.type")
 
-add_plugin_fixture(PluginFixtureBoth e_both 1 0 1 1 0)
+add_plugin_fixture(PluginFixtureBoth e_both 1 0 1 1 0 "fixture.type")
 
-add_plugin_fixture(PluginFixtureBadRegistration f_bad_registration 0 0 0 0 1)
+add_plugin_fixture(PluginFixtureBadRegistration f_bad_registration 0 0 0 0 1 "fixture.type")
+
+add_plugin_fixture(PluginFixtureSelectorConflict h_selector_conflict 0 0 1 0 0
+    "fixture.second")
+
+add_library(PluginFixtureLateCommand MODULE Fixture.cc)
+set_target_properties(PluginFixtureLateCommand PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "i_late_command"
+    RUNTIME_OUTPUT_DIRECTORY "${PLUGIN_FIXTURE_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY "${PLUGIN_FIXTURE_DIR}")
+target_compile_definitions(PluginFixtureLateCommand PRIVATE
+    FIXTURE_COMMANDS=1
+    FIXTURE_SECOND=0
+    FIXTURE_DATA=0
+    FIXTURE_OPERATIONS=0
+    FIXTURE_BAD_REGISTRATION=0
+    FIXTURE_LATE_COMMAND_FAILURE=1
+    FIXTURE_TYPE="fixture.late")
+target_link_libraries(PluginFixtureLateCommand PRIVATE
+    SvgEditor::PluginApi SvgEditor::Warnings)
 
 add_library(PluginFixtureBadAbi MODULE BadAbi.cc)
 set_target_properties(PluginFixtureBadAbi PROPERTIES
@@ -56,5 +77,7 @@ add_dependencies(plugin_runtime_test
     PluginFixtureOperations
     PluginFixtureBoth
     PluginFixtureBadRegistration
+    PluginFixtureSelectorConflict
+    PluginFixtureLateCommand
     PluginFixtureBadAbi)
 add_test(NAME plugin_runtime COMMAND plugin_runtime_test)

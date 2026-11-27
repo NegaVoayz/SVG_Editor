@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -229,79 +230,5 @@ struct Result {
 
     [[nodiscard]] bool ok() const { return !std::holds_alternative<Failure>(result); }
 };
-
-inline bool valid_type_id(std::string_view id);
-
-inline bool matches_kind(ValueKind kind, const Value& value) {
-    switch (kind) {
-        case ValueKind::Text: return std::holds_alternative<std::string>(value);
-        case ValueKind::Boolean: return std::holds_alternative<bool>(value);
-        case ValueKind::Integer: return std::holds_alternative<std::int64_t>(value);
-        case ValueKind::Number: return std::holds_alternative<double>(value);
-        case ValueKind::Length: return std::holds_alternative<LengthPercentage>(value);
-        case ValueKind::Paint: return std::holds_alternative<Paint>(value);
-        case ValueKind::Transform: return std::holds_alternative<Transform>(value);
-        case ValueKind::Points: return std::holds_alternative<std::vector<Shape::Point>>(value);
-        case ValueKind::ViewBox: return std::holds_alternative<Container::ViewBox>(value);
-        case ValueKind::TextAnchor: return std::holds_alternative<Text::Anchor>(value);
-    }
-    return false;
-}
-
-inline std::optional<std::string> validate_schema(const TypeDescriptor& descriptor) {
-    if (!valid_type_id(descriptor.id)) return "invalid frontend type id: " + descriptor.id;
-    if (!valid_type_id(descriptor.base_type)) {
-        return "frontend type " + descriptor.id + " has an invalid base type";
-    }
-    if (descriptor.display_name.empty()) {
-        return "frontend type " + descriptor.id + " has no display name";
-    }
-    std::unordered_set<std::string_view> names;
-    names.reserve(descriptor.properties.size());
-    for (const PropertySchema& property : descriptor.properties) {
-        if (property.name.empty() || property.name.find_first_of(" \t\r\n") != std::string::npos) {
-            return "invalid property name in " + descriptor.id;
-        }
-        if (!names.insert(property.name).second) {
-            return "duplicate property '" + property.name + "' in " + descriptor.id;
-        }
-    }
-    return std::nullopt;
-}
-
-inline std::optional<std::string> validate_entity(const TypeDescriptor& descriptor,
-                                                  const Entity& entity) {
-    if (entity.type != descriptor.id) {
-        return "entity '" + entity.id + "' has type " + entity.type + ", expected " +
-               descriptor.id;
-    }
-    std::unordered_map<std::string_view, ValueKind> schema;
-    schema.reserve(descriptor.properties.size());
-    for (const PropertySchema& property : descriptor.properties) {
-        schema.emplace(property.name, property.kind);
-    }
-    std::unordered_set<std::string_view> names;
-    names.reserve(entity.properties.size());
-    for (const Property& property : entity.properties) {
-        if (!names.insert(property.name).second) {
-            return "entity '" + entity.id + "' repeats property '" + property.name + "'";
-        }
-        const auto declared = schema.find(property.name);
-        if (declared == schema.end()) {
-            return "entity '" + entity.id + "' has undeclared property '" + property.name + "'";
-        }
-        if (!matches_kind(declared->second, property.value)) {
-            return "property '" + property.name + "' has the wrong IR value kind";
-        }
-    }
-    return std::nullopt;
-}
-
-inline bool valid_type_id(std::string_view id) {
-    const std::size_t separator = id.find_first_of(".:");
-    return separator != std::string_view::npos && separator != 0 &&
-           separator + 1 < id.size() &&
-           id.find_first_of(" \t\r\n") == std::string_view::npos;
-}
 
 }  // namespace svg_editor::ir

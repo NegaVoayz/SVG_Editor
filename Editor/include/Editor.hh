@@ -5,7 +5,6 @@
 #include <expected>
 #include <functional>
 #include <generator>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -13,6 +12,7 @@
 #include <variant>
 
 #include "Document.hh"
+#include "Exhaustive.hh"
 #include "Intent.hh"
 #include "NodeRef.hh"
 #include "Outcome.hh"
@@ -47,7 +47,7 @@ public:
     // A translator-owned transaction. Every staged command and every read shares this
     // scope, so a flow can branch on the result of a write it has just issued.
     void begin_transaction();
-    [[nodiscard]] bool transaction_open() const { return flow_transaction_ != nullptr; }
+    [[nodiscard]] bool transaction_open() const { return flow_transaction_.has_value(); }
     Outcome stage(const ChangeIntent& intent);
     void commit_transaction(event::EditEvent event, std::size_t steps = 1);
     void rollback_transaction();
@@ -81,16 +81,10 @@ private:
     // its own, and the visit inside it comes back here for each element kind a create may
     // hold - which is why the kinds are answered by this same question and not by a list.
     template<typename T>
-    Outcome handle(const T& intent) {
-        if constexpr (requires { new_element(intent); }) {
-            return create(intent);
-        } else {
-            // A plain false, not a dependent one: the branch is only ever reached for a
-            // specialization that is not a create, and a static_assert that is false in a
-            // discarded branch is what C++23 allows here.
-            static_assert(false, "the Editor has no translation for this intent");
-            return refused(Kind::Change, fault::InternalError{});
-        }
+    Outcome handle(const T&) {
+        static_assert(always_false<T>,
+                      "the Editor has no translation for this intent");
+        return refused(Kind::Change, fault::InternalError{});
     }
 
     // A reference turned into a node, or the refusal for one that names nothing.
@@ -110,7 +104,8 @@ private:
     Subtree new_element(const CreatePolygon& intent) const;
     Subtree new_element(const CreateText& intent) const;
     Subtree new_element(const CreateGroup& intent) const;
-    Subtree new_element(const CreateNode& intent) const;
+    Subtree new_element(const CreateContainer& intent) const;
+    Subtree new_element(const CreateTextContainer& intent) const;
 
     // One create for every kind: the id has to be free, the element goes last among the
     // children of the parent the instruction named, and the body is written once. Which
@@ -131,14 +126,26 @@ private:
     // redo carry the checkout id, which is what lets the same operation be resolved
     // against every hive.
     std::optional<event::EditEvent> history_event(std::size_t position, CommitId commit) const;
-    void record_history_event(std::size_t position, CommitId commit, event::EditEvent outcome);
+    static void prepare_history_storage(event::HistoryEntries& entries,
+                                        std::size_t position);
+    static void record_history_event(event::HistoryEntries& entries,
+                                     std::size_t position, CommitId commit,
+                                     event::EditEvent outcome);
+    void prepare_history_storage(std::size_t position) {
+        prepare_history_storage(history_events_, position);
+    }
+    void record_history_event(std::size_t position, CommitId commit,
+                              event::EditEvent outcome) {
+        record_history_event(history_events_, position, commit,
+                             std::move(outcome));
+    }
     void sync_history();
     event::HistoryEntries history_events_;
     event::HistoryCursor history_cursor_;
 
     Document& document_;
     Transaction* active_transaction_ = nullptr;
-    std::unique_ptr<Transaction> flow_transaction_;
+    std::optional<Transaction> flow_transaction_;
     std::size_t flow_before_position_ = 0;
     CommitId flow_before_commit_ = 0;
     bool clear_history_after_edit_ = false;

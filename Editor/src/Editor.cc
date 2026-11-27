@@ -80,10 +80,21 @@ std::optional<event::EditEvent> Editor::history_event(std::size_t position, Comm
     return entry.outcome;
 }
 
-void Editor::record_history_event(std::size_t position, CommitId commit, event::EditEvent outcome) {
+void Editor::prepare_history_storage(event::HistoryEntries& entries,
+                                     std::size_t position) {
+    entries.reserve(position + 1);
+}
+
+void Editor::record_history_event(event::HistoryEntries& entries,
+                                  std::size_t position, CommitId commit,
+                                  event::EditEvent outcome) {
+    static_assert(
+        std::is_nothrow_move_constructible_v<event::HistoryEntry>,
+        "recording a prepared history event must not throw after commit");
     // A new edit after undo replaces the redo tail and the entries that described it.
-    history_events_.resize(position);
-    history_events_.push_back(event::HistoryEntry{commit, std::move(outcome), position + 1});
+    entries.resize(position);
+    entries.push_back(
+        event::HistoryEntry{commit, std::move(outcome), position + 1});
 }
 
 // The dispatch: the type of the instruction decides, and Translations.hh is where the
@@ -114,9 +125,21 @@ Outcome Editor::translate(const ChangeIntent& intent) {
     bool committed = false;
     try {
         outcome = std::visit([this](const auto& value) { return handle(value); }, intent);
+        std::optional<event::EditEvent> history_outcome;
+        if (outcome.ok() && !edit.empty() &&
+            std::holds_alternative<Event>(outcome.result)) {
+            history_outcome = edit_event_of(outcome.event());
+            if (history_outcome) {
+                prepare_history_storage(before_position + 1);
+            }
+        }
         if (outcome.ok() && !edit.empty()) {
             commit_edit(edit);
             committed = true;
+            if (history_outcome) {
+                record_history_event(before_position, document_.commit_id(),
+                                     std::move(*history_outcome));
+            }
         }
     } catch (const std::exception& error) {
         if (const char* debug = std::getenv("SVG_EDITOR_DEBUG"); debug != nullptr && *debug != '\0') {
@@ -134,23 +157,18 @@ Outcome Editor::translate(const ChangeIntent& intent) {
 
     const std::size_t after_position = document_.position();
     const CommitId after_commit = document_.commit_id();
-    if (committed && document_.depth() != 0 && outcome.ok() &&
-        std::holds_alternative<Event>(outcome.result) && after_commit > before_commit &&
-        after_position > 0) {
+    if (committed && std::holds_alternative<Event>(outcome.result) &&
+        after_commit > before_commit && after_position > 0 &&
+        after_position != before_position + 1) {
         // One intent is one commit, so one new id is the only shape an outcome can
         // describe. History navigation reports an event too, but moves the checkout
         // without writing a new block, and is excluded by edit_event_of.
-        if (std::optional<event::EditEvent> edit = edit_event_of(outcome.event())) {
-            if (after_position != before_position + 1) {
-                if (const char* debug = std::getenv("SVG_EDITOR_DEBUG");
-                    debug != nullptr && *debug != '\0') {
-                    std::cerr << "internal edit failure: one instruction committed more than once\n";
-                }
-                outcome = refused(Kind::Change, fault::InternalError{});
-            } else {
-                record_history_event(after_position - 1, after_commit, std::move(*edit));
-            }
+        if (const char* debug = std::getenv("SVG_EDITOR_DEBUG");
+            debug != nullptr && *debug != '\0') {
+            std::cerr << "internal edit failure: one instruction committed more "
+                         "than once\n";
         }
+        outcome = refused(Kind::Change, fault::InternalError{});
     }
     sync_history();
     return outcome;
@@ -161,8 +179,8 @@ void Editor::begin_transaction() {
     sync_history();
     flow_before_position_ = document_.position();
     flow_before_commit_ = document_.commit_id();
-    flow_transaction_ = std::unique_ptr<Transaction>{new Transaction(document_.transaction())};
-    active_transaction_ = flow_transaction_.get();
+    flow_transaction_.emplace(document_);
+    active_transaction_ = &*flow_transaction_;
     document_.begin_instruction();
 }
 
@@ -197,6 +215,10 @@ void Editor::commit_transaction(event::EditEvent event, std::size_t steps) {
         return;
     }
 
+    if (std::holds_alternative<event::PluginTransaction>(event)) {
+        std::get<event::PluginTransaction>(event).steps = steps;
+    }
+    prepare_history_storage(flow_before_position_ + 1);
     commit_edit(*flow_transaction_);
     const std::size_t after_position = document_.position();
     const CommitId after_commit = document_.commit_id();
@@ -210,9 +232,6 @@ void Editor::commit_transaction(event::EditEvent event, std::size_t steps) {
     if (after_position != flow_before_position_ + 1) {
         throw std::logic_error("Editor: a flow transaction did not create one history entry");
     }
-    if (std::holds_alternative<event::PluginTransaction>(event)) {
-        std::get<event::PluginTransaction>(event).steps = steps;
-    }
     record_history_event(after_position - 1, after_commit, std::move(event));
     sync_history();
 }
@@ -224,90 +243,4 @@ void Editor::rollback_transaction() {
     document_.finish_instruction();
     clear_history_after_edit_ = false;
     sync_history();
-}
-
-bool Editor::has_document() const { return document_.has_document(); }
-
-Id Editor::root() const {
-    return active_transaction_ ? active_transaction_->root() : document_.root();
-}
-
-std::optional<Node> Editor::view_node(Id id) const { return node(id); }
-
-std::generator<Id> Editor::view_children(Id parent) const { return children(parent); }
-
-std::optional<Id> Editor::view_parent(Id node) const { return parent(node); }
-
-std::optional<Id> Editor::view_find(std::string_view svg_id) const { return find(svg_id); }
-
-Transform Editor::view_transform(Id id) const {
-    const std::optional<Node> payload = node(id);
-    if (!payload || !std::holds_alternative<SVGNode>(*payload)) return {};
-    return std::get<SVGNode>(*payload).transform_attr.transform;
-}
-
-std::size_t Editor::view_element_count() const {
-    if (!has_document()) return 0;
-    std::size_t count = 0;
-    std::vector<Id> pending{root()};
-    while (!pending.empty()) {
-        const Id current = pending.back();
-        pending.pop_back();
-        const std::optional<Node> payload = node(current);
-        if (!payload) continue;
-        if (std::holds_alternative<SVGNode>(*payload)) ++count;
-        for (const Id child : children(current)) pending.push_back(child);
-    }
-    return count;
-}
-
-std::expected<Id, Refusal> Editor::resolve(const NodeRef& reference) const {
-    std::optional<Id> found;
-    if (std::holds_alternative<RootRef>(reference)) {
-        const Id root = active_transaction_ ? active_transaction_->root() : document_.root();
-        if (root != no_id) found = root;
-    } else if (std::holds_alternative<HandleRef>(reference)) {
-        const Id id = std::get<HandleRef>(reference).id;
-        if ((active_transaction_ ? active_transaction_->node(id) : document_.node(id))) found = id;
-    } else {
-        const std::string& name = std::get<SvgIdRef>(reference).name;
-        found = active_transaction_ ? active_transaction_->find(name) : document_.find(name);
-        if (!found && name == "svg") {
-            const Id root = active_transaction_ ? active_transaction_->root() : document_.root();
-            if (root != no_id) found = root;
-        }
-    }
-    if (found) return *found;
-    return std::unexpected(Refusal{fault::MissingShape{reference}});
-}
-
-std::expected<Id, Refusal> Editor::resolve_container(const NodeRef& reference) const {
-    const std::expected<Id, Refusal> found = resolve(reference);
-    if (!found) return std::unexpected(Refusal{fault::MissingContainer{reference}});
-
-    const std::optional<Node> payload = node(*found);
-    if (!payload || !is_container(*payload)) {
-        return std::unexpected(Refusal{fault::NotContainer{reference}});
-    }
-    return *found;
-}
-
-std::optional<Node> Editor::node(Id id) const {
-    return active_transaction_ ? active_transaction_->node(id) : document_.node(id);
-}
-
-std::generator<Id> Editor::children(Id parent) const {
-    if (active_transaction_) {
-        for (const Id child : active_transaction_->children(parent)) co_yield child;
-    } else {
-        for (const Id child : document_.children(parent)) co_yield child;
-    }
-}
-
-std::optional<Id> Editor::parent(Id id) const {
-    return active_transaction_ ? active_transaction_->parent(id) : document_.parent(id);
-}
-
-std::optional<Id> Editor::find(std::string_view svg_id) const {
-    return active_transaction_ ? active_transaction_->find(svg_id) : document_.find(svg_id);
 }

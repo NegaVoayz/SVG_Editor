@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -172,6 +173,7 @@ private:
 // writer, so it would wait behind the first.
 class Transaction {
 public:
+    explicit Transaction(Document& document);
     ~Transaction();
 
     Transaction(const Transaction&) = delete;
@@ -227,12 +229,18 @@ public:
 
 private:
     friend class Document;
-    explicit Transaction(Document& document);
+    friend class Editor;
     void require_open() const;
 
     Document& document_;
     TreeStore::Edit edit_;
     std::unordered_set<Id> erased_;
+    // std::nullopt records a name removed by this transaction; an Id records a name
+    // introduced or moved here. The baseline TreeStore index stays untouched until
+    // commit, so rollback cannot leak a staged name.
+    std::unordered_map<std::string, std::optional<Id>, TreeStoreStringHash,
+                       TreeStoreStringEqual>
+        staged_names_;
     bool changed_ = false;
     bool closed_ = false;
 };

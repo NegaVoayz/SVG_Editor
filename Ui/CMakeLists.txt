@@ -35,6 +35,7 @@ add_library(Ui
     src/Set.cc
     src/Syntax.cc
     src/Rendering.cc
+    src/RenderingHistory.cc
     src/SvgValue.cc)
 add_library(SvgEditor::Ui ALIAS Ui)
 
@@ -50,7 +51,9 @@ target_link_libraries(Ui
     PRIVATE
         SvgEditor::Warnings)
 
-add_executable(Cli src/main.cc)
+add_executable(Cli
+    src/main.cc
+    src/Session.cc)
 set_target_properties(Cli PROPERTIES OUTPUT_NAME svg-editor)
 target_compile_definitions(Cli PRIVATE SVG_EDITOR_VERSION="${PROJECT_VERSION}")
 

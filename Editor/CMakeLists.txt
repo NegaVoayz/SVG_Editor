@@ -13,10 +13,17 @@
 # scale does to one node (Geometry.cc).
 add_library(Editor
     src/Editor.cc
+    src/EditorRead.cc
     src/Create.cc
     src/Structure.cc
     src/Payload.cc
     src/Set.cc
+    src/SetCanvas.cc
+    src/SetGeometry.cc
+    src/SetPaint.cc
+    src/SetShape.cc
+    src/SetShared.cc
+    src/SetText.cc
     src/History.cc
     src/Naming.cc
     src/Geometry.cc)

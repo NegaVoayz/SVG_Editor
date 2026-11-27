@@ -39,7 +39,7 @@ ir::Entity rectangle(std::string id) {
 
 #define CHECK(condition) check((condition), #condition, __LINE__)
 
-int main() {
+void check_tree_views() {
     const ir::Entity svg = [] {
         ir::Entity value = element("", "svg:svg", "svg");
         value.properties = {{"", "(800 x 600 user units)"}};
@@ -70,6 +70,18 @@ int main() {
           "│   └── rect#r x=1 y=2 w=3 h=4 fill=red\n"
           "└── rect#s x=1 y=2 w=3 h=4");
 
+}
+
+void check_node_views() {
+    const ir::Entity svg = [] {
+        ir::Entity value = element("", "svg:svg", "svg");
+        value.properties = {{"", "(800 x 600 user units)"}};
+        return value;
+    }();
+    const ir::Entity layer = element("layer", "svg:g", "g");
+    ir::Entity item = rectangle("r");
+    item.properties.push_back(
+        {"fill", Paint{Color{Color::Named{Color::NamedColorId::Red}}}});
     CHECK(render(ir::NodeView{svg, std::nullopt}) ==
           "svg (800 x 600 user units)");
     CHECK(render(ir::BriefView{ir::EntityRef::named("r"),
@@ -101,6 +113,11 @@ int main() {
           "  x=10 y=20 w=120 h=40\n"
           "  label=Ready");
 
+}
+
+void check_reports_and_history() {
+    const ir::Entity svg = element("", "svg:svg", "svg");
+    ir::Entity box = element("status", "svg-editor.box", "box");
     ir::Report report;
     report.kind = ir::ResultKind::Change;
     report.summary = "box#status created";
@@ -147,9 +164,9 @@ int main() {
 
     CHECK(render(ir::PropertyView{{"r", "fill"}, std::string{"red"}}) ==
           "r.fill=red");
-    const interpreter::Result result{ir::ResultKind::View,
-                                     ir::View{ir::PropertyView{
-                                         {"r", "fill"}, std::string{"red"}}}};
+    const ir::Result result{ir::ResultKind::View,
+                            ir::View{ir::PropertyView{
+                                {"r", "fill"}, std::string{"red"}}}};
     CHECK(result.ok());
     CHECK(render(result) == "r.fill=red");
 
@@ -158,6 +175,9 @@ int main() {
     CHECK(render(ir::ChangeView{ir::EntityRef::root(), false}) ==
           "svg.changed=false");
 
+}
+
+void check_directory_and_values() {
     CHECK(render(ir::DirectoryView{
               "C:/work",
               {{"docs", ir::DirectoryKind::Directory},
@@ -182,5 +202,12 @@ int main() {
           std::string::npos);
     CHECK(rendered.find("transform=rotate(30)") != std::string::npos);
 
+}
+
+int main() {
+    check_tree_views();
+    check_node_views();
+    check_reports_and_history();
+    check_directory_and_values();
     return failures == 0 ? 0 : 1;
 }

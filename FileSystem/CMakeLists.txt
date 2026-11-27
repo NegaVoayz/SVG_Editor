@@ -5,6 +5,9 @@ include(cmake/TinyXml2.cmake)
 add_library(FileSystem
     src/FileSystem.cc
     src/SvgDocument.cc
+    src/SvgDocumentWriter.cc
+    src/SvgAttributeReader.cc
+    src/SvgPayloadReaders.cc
     src/SvgReader.cc
     src/SvgSchema.cc
     src/SvgValueReader.cc
@@ -31,7 +34,12 @@ if(BUILD_TESTING)
     target_link_libraries(file_system_test PRIVATE FileSystem SvgEditor::Warnings)
     add_test(NAME file_system COMMAND file_system_test)
 
-    add_executable(svg_io_test tests/svg_io_test.cc)
+    add_executable(svg_io_test
+        tests/svg_io_test.cc
+        tests/svg_io_test_schema.cc
+        tests/svg_io_test_document.cc
+        tests/svg_io_test_validation.cc
+        tests/svg_io_test_transform.cc)
     target_include_directories(svg_io_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(svg_io_test PRIVATE FileSystem SvgEditor::Warnings)
     add_test(NAME svg_io COMMAND svg_io_test)

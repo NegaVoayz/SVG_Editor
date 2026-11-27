@@ -2,7 +2,6 @@
 
 #include <string>
 
-#include "Interpreter.hh"
 #include "Ir.hh"
 
 // The frontend renders IR only. Backend events, refusals and element payloads are
@@ -17,4 +16,4 @@ std::string render(const svg_editor::ir::HistoryView& view);
 std::string render(const svg_editor::ir::DirectoryView& view);
 std::string render(const svg_editor::ir::Report& report);
 std::string render(const svg_editor::ir::Failure& failure);
-std::string render(const svg_editor::interpreter::Result& result);
+std::string render(const svg_editor::ir::Result& result);

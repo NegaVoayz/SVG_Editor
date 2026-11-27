@@ -1,12 +1,15 @@
 #pragma once
 
 #include <cstddef>
-#include <deque>
 #include <functional>
 #include <generator>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <mvcc_hive/mvcc_hive.hpp>
@@ -18,6 +21,21 @@
 // The child-list ends of a node, or nothing when its type cannot hold children.
 std::optional<ChildAttr> child_attr_of(const Node& node);
 bool set_child_attr(Node& node, const ChildAttr& attr);
+
+struct TreeStoreStringHash {
+    using is_transparent = void;
+    [[nodiscard]] std::size_t operator()(std::string_view value) const noexcept {
+        return std::hash<std::string_view>{}(value);
+    }
+};
+
+struct TreeStoreStringEqual {
+    using is_transparent = void;
+    [[nodiscard]] bool operator()(std::string_view left,
+                                  std::string_view right) const noexcept {
+        return left == right;
+    }
+};
 
 // The tree is one MVCC hive of Node records. A node carries its parent and its two
 // sibling links, and a node that can hold children carries the two ends of its child
@@ -110,6 +128,10 @@ public:
     // version. This asks the hive directly and does not copy or compare payloads.
     bool has_previous_version(Id node) const;
 
+    // The node whose SVG id is this string. The name index is maintained alongside
+    // commits and history checkouts, so resolution does not walk the tree.
+    std::optional<Id> find(std::string_view svg_id) const;
+
     // The node itself, which throws std::out_of_range when no live node is there.
     const Node& record(Id node) const;
 
@@ -147,7 +169,13 @@ public:
 
 private:
     using NodeRef = std::reference_wrapper<const Node>;
+    using Pending = std::pair<std::size_t, Id>;
     enum class Direction { Undo, Redo };
+
+    Id load_staged_node(Edit& edit, const Pending& item,
+                        std::size_t tree_root, StagedNode& staged);
+    static void enqueue_children(std::vector<Pending>& load,
+                                 const StagedNode& staged, Id parent);
 
     // The node as the current checkout sees it.
     std::optional<NodeRef> live_node(Id node) const;
@@ -157,6 +185,18 @@ private:
     // instruction named. Undo reports the inverse of insert/remove because the event
     // describes the effect of the operation being performed.
     TouchedNodes touched_by(Hive::CommitId commit, Direction direction) const;
+    static TouchedNodes touched_by(const std::vector<Hive::Diff>& diffs,
+                                   Direction direction);
+
+    // Keep the current-checkout name index in step with the hive. Removals happen
+    // before additions so a rename that exchanges names can be applied atomically.
+    void synchronize_names(const std::vector<Hive::Diff>& diffs) noexcept;
+    void synchronize_commit_names(CommitId commit) noexcept;
+    void remove_name(Id node);
+    void add_name(Id node);
+    void rebuild_name_index() const;
+    void remember_position(CommitId commit, std::size_t position) noexcept;
+    std::optional<std::size_t> position_of(CommitId commit) const;
 
     template<typename Patch>
     void patch_node(Edit& edit, Id node, Patch&& patch) {
@@ -179,7 +219,13 @@ private:
         });
     }
 
+    void link_neighbours(Edit& edit, Id parent, Id child, Id previous,
+                         Id before);
+    void validate_attach(Edit& edit, Id parent, Id before, Id node);
     void detach(Edit& edit, Id node);
+    void unlink_neighbours(Edit& edit, Id parent, Id previous, Id next);
+    void append_children_to_pending(Edit& edit, const NodeRef& record,
+                                    std::vector<Id>& pending);
 
     // The checkout the hive reports and the id recorded beside it are the same state.
     // This is the invariant that keeps a history position and the hive commit from
@@ -193,6 +239,13 @@ private:
     std::optional<Snapshot> view_;
     Id root_ = no_id;
     // The commit at each position on the current branch; entry zero is the baseline.
-    std::deque<CommitId> checkouts_;
+    std::vector<CommitId> checkouts_;
+    mutable std::unordered_map<std::string, Id, TreeStoreStringHash,
+                               TreeStoreStringEqual>
+        ids_by_name_;
+    mutable std::unordered_map<Id, std::string> names_by_node_;
+    std::unordered_map<CommitId, std::size_t> positions_by_commit_;
     std::size_t position_ = 0;
+    bool pending_changes_ = false;
+    mutable bool name_index_dirty_ = false;
 };

@@ -49,7 +49,7 @@ dependency instead of taking it from next door:
 ```sh
 cmake --preset default \
   -DSVG_EDITOR_MVCCHIVE_REPOSITORY=https://host/mirror/MVCCHive.git \
-  -DSVG_EDITOR_MVCCHIVE_TAG=9b7501802f087c419fcb8f8b42430547fe4d5087 \
+  -DSVG_EDITOR_MVCCHIVE_TAG=v2.2.0 \
   -DSVG_EDITOR_TINYXML2_REPOSITORY=https://host/mirror/tinyxml2.git \
   -DSVG_EDITOR_TINYXML2_TAG=11.0.0
 ```
@@ -161,7 +161,9 @@ Every `set` line becomes the same closed `SetProperty` frontend operation carryi
 entity id, property tag, and original value text. The interpreter resolves the projected
 type and invokes its registered `SetProperty` handler. Basic parses ordinary SVG fields;
 Box and Match map their virtual properties to owned backend fields. A missing or unknown
-type handler is a final failure and never falls back to `base_type`.
+type handler is a final failure and never falls back to `base_type`. Virtual types are
+selected by a unique group `data-kind` lookup; an unknown marker or an unloaded projector
+plugin leaves the group as ordinary SVG.
 
 Every `create` also takes `in <gid>`, which is where the element goes: without it, the
 element is the last child of the root. A node is named by its SVG id; `/` or `svg` names

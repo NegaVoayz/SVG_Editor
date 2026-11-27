@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <array>
 #include <expected>
 #include <optional>
 #include <stdexcept>
@@ -32,7 +33,7 @@ plugin::CommandResult echo(plugin::ParsedCommandView command,
     return plugin::CommandOutput{std::move(text)};
 }
 
-#if !FIXTURE_SECOND && !FIXTURE_DATA
+#if !FIXTURE_SECOND && !FIXTURE_DATA && !FIXTURE_LATE_COMMAND_FAILURE
 std::optional<ir::Result> submit(ir::Flow& flow, ir::Operation operation) {
     ir::Result result = flow.execute(std::move(operation));
     if (!result.ok()) return result;
@@ -56,41 +57,66 @@ plugin::CommandResult explode(plugin::ParsedCommandView, ir::Flow&) {
     throw std::runtime_error("fixture exploded");
 }
 
-std::string color_word(const ir::Value& value) {
-    if (const auto* paint = std::get_if<Paint>(&value)) {
-        const std::string text = to_text(*paint);
-        if (text.find("red") != std::string::npos) return "red";
-        if (text.find("green") != std::string::npos) return "green";
-        if (text.find("blue") != std::string::npos) return "blue";
+std::string paint_word(const Paint& paint) {
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 3>
+        words{{{"red", "red"}, {"green", "green"}, {"blue", "blue"}}};
+    const std::string text = to_text(paint);
+    for (const auto& [needle, word] : words) {
+        if (text.find(needle) != std::string::npos) return std::string{word};
     }
     return "old";
 }
 
-plugin::CommandResult say(plugin::ParsedCommandView command, ir::Flow& flow) {
-    if (command.arguments().size() != 1) {
-        return ir::Result{
-            ir::ResultKind::Unknown,
-            ir::Failure{"fixture.test", "usage", "say takes '<id>'"}};
-    }
-    const std::string id = command.arguments().front();
-    const ir::Result read = flow.execute(
-        ir::ReadProperty{ir::PropertyRef{id, "fill"}});
-    if (!read.ok()) return read;
-    const auto* view = std::get_if<ir::View>(&read.result);
-    const auto* property =
-        view == nullptr ? nullptr : std::get_if<ir::PropertyView>(view);
-    if (property == nullptr || !property->value) {
-        return ir::Result{
-            ir::ResultKind::Unknown,
-            ir::Failure{"fixture.test", "missing-fill", "no fill to describe"}};
-    }
+std::string color_word(const ir::Value& value) {
+    const auto* paint = std::get_if<Paint>(&value);
+    if (paint == nullptr) return "old";
+    return paint_word(*paint);
+}
 
+std::optional<ir::Result> usage_error(plugin::ParsedCommandView command) {
+    if (command.arguments().size() == 1) return std::nullopt;
+    return ir::Result{
+        ir::ResultKind::Unknown,
+        ir::Failure{"fixture.test", "usage", "say takes '<id>'"}};
+}
+
+const ir::PropertyView* property_view(const ir::Result& result) {
+    if (!result.ok()) return nullptr;
+    const auto* view = std::get_if<ir::View>(&result.result);
+    if (view == nullptr) return nullptr;
+    return std::get_if<ir::PropertyView>(view);
+}
+
+std::optional<ir::Value> fill_value(const ir::Result& result) {
+    const auto* property = property_view(result);
+    if (property == nullptr || !property->value) return std::nullopt;
+    return *property->value;
+}
+
+std::variant<ir::Value, ir::Result> fill_of(ir::Flow& flow,
+                                            const std::string& id) {
+    const ir::Result read =
+        flow.execute(ir::ReadProperty{ir::PropertyRef{id, "fill"}});
+    if (!read.ok()) return read;
+    const std::optional<ir::Value> value = fill_value(read);
+    if (!value) {
+        return ir::Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{"fixture.test", "missing-fill",
+                        "no fill to describe"}};
+    }
+    return *value;
+}
+
+ir::Result add_color_text(ir::Flow& flow, const std::string& id,
+                          const ir::Value& fill) {
     const std::string text_id = id + "-color";
+    const std::string word = color_word(fill);
     const ir::Operation operations[]{
         ir::CreateNode{text_id, "svg:text"},
         ir::WriteProperty{{text_id, "x"}, Length{0.0F, Length::Unit::UserUnit}},
         ir::WriteProperty{{text_id, "y"}, Length{0.0F, Length::Unit::UserUnit}},
-        ir::WriteProperty{{text_id, "content"}, color_word(*property->value)},
+        ir::WriteProperty{{text_id, "content"}, word},
     };
     for (const ir::Operation& operation : operations) {
         if (std::optional<ir::Result> failed = submit(flow, operation)) {
@@ -100,8 +126,18 @@ plugin::CommandResult say(plugin::ParsedCommandView command, ir::Flow& flow) {
     ir::Report report;
     report.kind = ir::ResultKind::Change;
     report.operation = "say";
-    report.summary = "said " + color_word(*property->value);
+    report.summary = "said " + word;
     return ir::Result{report.kind, std::move(report)};
+}
+
+plugin::CommandResult say(plugin::ParsedCommandView command, ir::Flow& flow) {
+    if (std::optional<ir::Result> error = usage_error(command)) {
+        return std::move(*error);
+    }
+    const std::string id = command.arguments().front();
+    const std::variant<ir::Value, ir::Result> fill = fill_of(flow, id);
+    if (const auto* error = std::get_if<ir::Result>(&fill)) return *error;
+    return add_color_text(flow, id, std::get<ir::Value>(fill));
 }
 
 std::expected<ir::Operation, ir::Failure> one(
@@ -116,9 +152,13 @@ std::expected<ir::Operation, ir::Failure> one(
 #endif
 
 #if FIXTURE_DATA
-std::optional<interpreter::ProjectedEntity> project(
-    ir::EntityRef, interpreter::ReadIntentFlow&) {
-    return std::nullopt;
+std::expected<interpreter::ProjectedEntity, ir::Failure> project(
+    ir::EntityRef node, interpreter::ReadIntentFlow&) {
+    ir::Entity entity;
+    entity.id = node.id;
+    entity.type = FIXTURE_TYPE;
+    entity.display_name = "fixture";
+    return interpreter::ProjectedEntity{std::move(entity), {}};
 }
 #endif
 
@@ -135,9 +175,23 @@ ir::Result move_fixture(ir::OperationKind, const ir::Operation&,
 #endif
 
 #if FIXTURE_BAD_REGISTRATION
-std::optional<interpreter::ProjectedEntity> bad_project(
-    ir::EntityRef, interpreter::ReadIntentFlow&) {
-    return std::nullopt;
+std::expected<interpreter::ProjectedEntity, ir::Failure> bad_project(
+    ir::EntityRef node, interpreter::ReadIntentFlow&) {
+    ir::Entity entity;
+    entity.id = node.id;
+    entity.type = "bad.type";
+    entity.display_name = "bad";
+    return interpreter::ProjectedEntity{std::move(entity), {}};
+}
+#endif
+
+#if FIXTURE_COMMANDS && !FIXTURE_LATE_COMMAND_FAILURE
+void add_command(svg_editor::plugin::CommandSet& commands,
+                 std::string name, std::string description,
+                 svg_editor::plugin::UserCommandHandler handler) {
+    if (!commands.add(name, description, std::move(handler))) {
+        throw std::runtime_error("could not register " + name);
+    }
 }
 #endif
 
@@ -148,39 +202,53 @@ SVG_EDITOR_PLUGIN_EXPORT std::uint32_t svg_editor_plugin_abi_version() {
 }
 
 #if FIXTURE_COMMANDS
+namespace {
+
+#if FIXTURE_LATE_COMMAND_FAILURE
+void stage_commands(svg_editor::plugin::CommandSet& commands) {
+    if (!commands.add("late-valid", "must stay unpublished", &first)) {
+        throw std::runtime_error("could not stage late-valid");
+    }
+    static_cast<void>(commands.add("", "invalid late registration", &echo));
+}
+#else
+void stage_flow_commands(svg_editor::plugin::CommandSet& commands) {
+#if !FIXTURE_SECOND && !FIXTURE_DATA
+    add_command(commands, "make", "create through an IR flow", &make);
+    add_command(commands, "badread", "attempt a write through a ReadFlow",
+                &badread);
+    add_command(commands, "say", "describe a node's fill", &say);
+    add_command(
+        commands, "one", "one-shot command",
+        svg_editor::interpreter::UserCommandHandler{
+            svg_editor::interpreter::UserOneShotFn{&one}});
+    add_command(commands, "explode", "throw from the plugin", &explode);
+#else
+    static_cast<void>(commands);
+#endif
+}
+
+void stage_data_command(svg_editor::plugin::CommandSet& commands) {
+#if !FIXTURE_SECOND && FIXTURE_DATA
+    add_command(commands, "tree", "must be rejected as reserved", &echo);
+#else
+    static_cast<void>(commands);
+#endif
+}
+
+void stage_commands(svg_editor::plugin::CommandSet& commands) {
+    add_command(commands, "firstwin", "first registration wins", &first);
+    add_command(commands, "echoargs", "echo parsed words", &echo);
+    stage_flow_commands(commands);
+    stage_data_command(commands);
+}
+#endif
+
+}  // namespace
+
 SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_commands(
     svg_editor::plugin::CommandSet& commands) {
-    if (!commands.add("firstwin", "first registration wins", &first)) {
-        throw std::runtime_error("could not register firstwin");
-    }
-    if (!commands.add("echoargs", "echo parsed words", &echo)) {
-        throw std::runtime_error("could not register echoargs");
-    }
-#if !FIXTURE_SECOND && !FIXTURE_DATA
-    if (!commands.add("make", "create through an IR flow", &make)) {
-        throw std::runtime_error("could not register make");
-    }
-    if (!commands.add("badread", "attempt a write through a ReadFlow",
-                      &badread)) {
-        throw std::runtime_error("could not register badread");
-    }
-    if (!commands.add("say", "describe a node's fill", &say)) {
-        throw std::runtime_error("could not register say");
-    }
-    if (!commands.add("one", "one-shot command",
-                      svg_editor::interpreter::UserCommandHandler{
-                          svg_editor::interpreter::UserOneShotFn{&one}})) {
-        throw std::runtime_error("could not register one");
-    }
-    if (!commands.add("explode", "throw from the plugin", &explode)) {
-        throw std::runtime_error("could not register explode");
-    }
-#endif
-#if !FIXTURE_SECOND && FIXTURE_DATA
-    if (!commands.add("tree", "must be rejected as reserved", &echo)) {
-        throw std::runtime_error("could not stage reserved command");
-    }
-#endif
+    stage_commands(commands);
 }
 #endif
 
@@ -190,9 +258,11 @@ SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_data(
     if (!data.add(interpreter::DataRegistration{
             "fixture.test",
             ir::TypeDescriptor{std::string{FIXTURE_TYPE},
-                               std::string{FIXTURE_TYPE}, "fixture", {}},
+                               "svg:g", "fixture", {}},
+            DataKind::parse("fixture"),
             &project})) {
-        throw std::runtime_error("could not register fixture data");
+        throw std::runtime_error("could not register fixture data: " +
+                                 data.warnings().back());
     }
 }
 #endif
@@ -215,9 +285,10 @@ SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_operations(
 SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_data(
     svg_editor::interpreter::DataPluginSet& data) {
     interpreter::DataRegistration registration{
-        "bad", ir::TypeDescriptor{"bad.type", "bad.type", "bad",
+        "bad", ir::TypeDescriptor{"bad.type", "svg:g", "bad",
                                   {{"same", ir::ValueKind::Text},
                                    {"same", ir::ValueKind::Text}}},
+        DataKind::parse("bad"),
         &bad_project};
     if (!data.add(std::move(registration))) {
         throw std::runtime_error("invalid fixture schema");

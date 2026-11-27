@@ -12,6 +12,7 @@
 
 #include "BasicCommon.hh"
 #include "BasicData.hh"
+#include "BasicSetSupport.hh"
 #include "OperationValues.hh"
 
 namespace svg_editor::basic_plugin {
@@ -19,6 +20,7 @@ namespace svg_editor::basic_plugin {
 namespace {
 
 constexpr std::string_view plugin_id = "svg-editor.basic";
+using BackendRef = NodeRef;
 
 struct StringHash {
     using is_transparent = void;
@@ -31,62 +33,6 @@ struct StringHash {
 template<typename T>
 using StringMap =
     std::unordered_map<std::string_view, T, StringHash, std::equal_to<>>;
-
-using BackendRef = NodeRef;
-
-BackendRef backend_ref(const ir::EntityRef& reference) {
-    if (reference.is_root()) return BackendRef{RootRef{}};
-    return BackendRef{SvgIdRef{reference.id}};
-}
-
-EditTarget backend_target(ir::EditTarget target) {
-    if (target == ir::EditTarget::Transform) return EditTarget::Transform;
-    if (target == ir::EditTarget::Params) return EditTarget::Params;
-    return EditTarget::Default;
-}
-
-EditScope backend_scope(ir::EditScope scope) {
-    if (scope == ir::EditScope::Cascade) return EditScope::Cascade;
-    if (scope == ir::EditScope::Restrict) return EditScope::Restrict;
-    return EditScope::Default;
-}
-
-std::optional<TreeIntent> structural_intent(const ir::Operation& operation) {
-    return std::visit(
-        [](const auto& value) -> std::optional<TreeIntent> {
-            using T = std::remove_cvref_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, ir::Move>) {
-                return TreeIntent{Move{backend_ref(value.node), value.dx, value.dy,
-                                       backend_target(value.target),
-                                       backend_scope(value.scope)}};
-            } else if constexpr (std::is_same_v<T, ir::ScaleBy>) {
-                return TreeIntent{ScaleBy{
-                    backend_ref(value.node), value.factor,
-                    backend_target(value.target), backend_scope(value.scope)}};
-            } else if constexpr (std::is_same_v<T, ir::Delete>) {
-                return TreeIntent{Delete{backend_ref(value.node)}};
-            } else if constexpr (std::is_same_v<T, ir::Group>) {
-                std::vector<NodeRef> nodes;
-                nodes.reserve(value.nodes.size());
-                for (const ir::EntityRef& node : value.nodes) {
-                    nodes.push_back(backend_ref(node));
-                }
-                return TreeIntent{Group{value.id, std::move(nodes)}};
-            } else if constexpr (std::is_same_v<T, ir::Ungroup>) {
-                return TreeIntent{Ungroup{backend_ref(value.node)}};
-            } else if constexpr (std::is_same_v<T, ir::AddTo>) {
-                return TreeIntent{
-                    AddTo{backend_ref(value.parent), backend_ref(value.node)}};
-            } else if constexpr (std::is_same_v<T, ir::Front>) {
-                return TreeIntent{Front{backend_ref(value.node)}};
-            } else if constexpr (std::is_same_v<T, ir::Back>) {
-                return TreeIntent{Back{backend_ref(value.node)}};
-            } else {
-                return std::nullopt;
-            }
-        },
-        operation);
-}
 
 std::optional<ir::Value> parse_length_value(std::string_view text) {
     const std::optional<LengthPercentage> value = ir::parse_length(text);
@@ -189,44 +135,96 @@ ir::Result failure(std::string code, std::string message) {
         std::move(code), std::move(message), std::string{plugin_id});
 }
 
+const FieldPolicy* field_policy(std::string_view type,
+                                std::string_view name) {
+    if (!field_allowed(type, name)) return nullptr;
+    const auto policy = field_policies().find(name);
+    if (policy == field_policies().end()) return nullptr;
+    return &policy->second;
+}
+
+ir::Result invalid_value(const ir::SetProperty& property,
+                         std::string_view expected) {
+    if (property.name == "points") {
+        return failure("invalid-value",
+                       "a polygon needs at least three coordinate pairs");
+    }
+    if (property.name == "viewBox") {
+        return failure(
+            "invalid-value",
+            "cannot read '" + property.value +
+                "' as a viewBox: four finite numbers with non-negative "
+                "width and height");
+    }
+    return failure(
+        "invalid-value",
+        "cannot read '" + property.value + "' as " + property.name + ": " +
+            std::string{expected});
+}
+
+std::expected<const FieldPolicy*, ir::Result> property_policy(
+    const interpreter::TargetContext& target,
+    const ir::SetProperty& property) {
+    if (!target.entity) {
+        return std::unexpected(failure(
+            "missing-target", "no such shape: " + property.node.id));
+    }
+    const FieldPolicy* policy = field_policy(target.entity->type, property.name);
+    if (policy == nullptr) {
+        return std::unexpected(failure(
+            "unknown-attribute",
+            "unknown attribute: " + quoted_if_needed(property.name)));
+    }
+    return policy;
+}
+
+ir::Result apply_backend_set(const Set& set,
+                             interpreter::IntentFlow& intents) {
+    const Outcome outcome = intents.execute(TreeIntent{set});
+    if (!outcome.ok()) {
+        return failure("intent-refused", "the backend refused the property");
+    }
+    if (const std::optional<ir::Result> result = intents.last_result()) {
+        return *result;
+    }
+    return failure("internal", "the accepted intent produced no result");
+}
+
+ir::Result apply_set(const std::optional<Set>& set,
+                     interpreter::IntentFlow& intents) {
+    if (!set) {
+        return failure("internal", "the accepted property has no typed backend form");
+    }
+    return apply_backend_set(*set, intents);
+}
+
+ir::Result write_property(const interpreter::TargetContext& target,
+                          const ir::SetProperty& property,
+                          const FieldPolicy& policy,
+                          interpreter::IntentFlow& intents) {
+    const std::optional<ir::Value> value = policy.parse(property.value);
+    if (!value) return invalid_value(property, policy.expected);
+    return apply_set(
+        interpreter::make_set(BackendRef{SvgIdRef{target.entity->id}},
+                              policy.canonical,
+                              interpreter::field_value_of(*value)),
+        intents);
+}
+
 ir::Result set_property(const interpreter::TargetContext& target,
                         const ir::SetProperty& property,
                         interpreter::IntentFlow& intents) {
-    if (!target.entity) return failure("missing-target", "no such shape: " +
-                                                            property.node.id);
-    if (!field_allowed(target.entity->type, property.name)) {
-        return failure("unknown-attribute",
-                       "unknown attribute: " + quoted_if_needed(property.name));
-    }
-    const auto policy = field_policies().find(property.name);
-    if (policy == field_policies().end()) {
-        return failure("unknown-attribute",
-                       "unknown attribute: " + quoted_if_needed(property.name));
-    }
-    const std::optional<ir::Value> value = policy->second.parse(property.value);
-    if (!value) {
-        if (property.name == "points") {
-            return failure("invalid-value",
-                           "a polygon needs at least three coordinate pairs");
-        }
-        if (property.name == "viewBox") {
-            return failure(
-                "invalid-value",
-                "cannot read '" + property.value +
-                    "' as a viewBox: four finite numbers with non-negative "
-                    "width and height");
-        }
-        return failure(
-            "invalid-value",
-            "cannot read '" + property.value + "' as " + property.name + ": " +
-                std::string{policy->second.expected});
-    }
+    const std::expected<const FieldPolicy*, ir::Result> policy =
+        property_policy(target, property);
+    if (!policy) return policy.error();
+    return write_property(target, property, **policy, intents);
+}
 
-    const Outcome outcome = intents.execute(TreeIntent{SetField{
-        BackendRef{SvgIdRef{target.entity->id}},
-        std::string{policy->second.canonical}, *value}});
+ir::Result apply_tree_intent(const TreeIntent& intent,
+                             interpreter::IntentFlow& intents) {
+    const Outcome outcome = intents.execute(intent);
     if (!outcome.ok()) {
-        return failure("intent-refused", "the backend refused the property");
+        return failure("intent-refused", "the backend refused the operation");
     }
     if (const std::optional<ir::Result> result = intents.last_result()) {
         return *result;
@@ -244,14 +242,7 @@ ir::Result operate_structure(ir::OperationKind,
         return failure("unsupported-operation",
                        "basic type does not support this operation");
     }
-    const Outcome outcome = intents.execute(*intent);
-    if (!outcome.ok()) {
-        return failure("intent-refused", "the backend refused the operation");
-    }
-    if (const std::optional<ir::Result> result = intents.last_result()) {
-        return *result;
-    }
-    return failure("internal", "the accepted intent produced no result");
+    return apply_tree_intent(*intent, intents);
 }
 
 }  // namespace

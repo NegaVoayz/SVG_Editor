@@ -1,6 +1,7 @@
 #include "FileSystem.hh"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdlib>
 #include <exception>
@@ -25,15 +26,34 @@
 
 namespace {
 
+const SVGNode* element_of(const Node& payload) {
+    return std::get_if<SVGNode>(&payload);
+}
+
+const Container* container_of(const SVGNode& element) {
+    return std::get_if<Container>(&element.data);
+}
+
+std::optional<Container::SVG> canvas_of_element(const SVGNode& element) {
+    const Container* container = container_of(element);
+    if (container == nullptr) return std::nullopt;
+    const Container::SVG* canvas =
+        std::get_if<Container::SVG>(&container->specific);
+    if (canvas == nullptr) return std::nullopt;
+    return *canvas;
+}
+
+std::optional<Container::SVG> svg_of(const Node& payload) {
+    const SVGNode* element = element_of(payload);
+    if (element == nullptr) return std::nullopt;
+    return canvas_of_element(*element);
+}
+
 std::optional<Container::SVG> canvas_of(const Document& document) {
     if (!document.has_document()) return std::nullopt;
     const std::optional<Node> payload = document.node(document.root());
-    if (!payload || !std::holds_alternative<SVGNode>(*payload)) return std::nullopt;
-    const SVGNode& element = std::get<SVGNode>(*payload);
-    if (!std::holds_alternative<Container>(element.data)) return std::nullopt;
-    const Container& container = std::get<Container>(element.data);
-    if (!std::holds_alternative<Container::SVG>(container.specific)) return std::nullopt;
-    return std::get<Container::SVG>(container.specific);
+    if (!payload) return std::nullopt;
+    return svg_of(*payload);
 }
 
 Outcome invalid_xml(const XmlReadError& error) {
@@ -59,12 +79,9 @@ std::string utf8_path(const std::filesystem::path& path) {
 }
 
 std::size_t directory_rank(DirectoryEntryKind kind) {
-    switch (kind) {
-        case DirectoryEntryKind::Directory: return 0;
-        case DirectoryEntryKind::File: return 1;
-        case DirectoryEntryKind::Other: return 2;
-    }
-    return 2;
+    static constexpr std::array<std::size_t, 3> ranks{0, 1, 2};
+    const auto index = static_cast<std::size_t>(kind);
+    return index < ranks.size() ? ranks[index] : ranks.back();
 }
 
 class NativeDirectoryReader final : public DirectoryReader {
@@ -156,10 +173,14 @@ Outcome FileSystem::handle<Read>(const Read& intent) {
     }
 
     const ParsedSvg& document = std::get<ParsedSvg>(parsed);
-    document_.replace(staged_tree(document));
-    source_path_ = intent.path;
+    StagedTree staged = staged_tree(document);
+    event::Opened opened{intent.path, document.assigned_ids, 0};
+    std::string source_path = intent.path;
+    document_.replace(std::move(staged));
+    source_path_.swap(source_path);
+    opened.elements = document_.element_count();
     return happened(Kind::Context,
-                    event::Opened{intent.path, document.assigned_ids, document_.element_count()});
+                    std::move(opened));
 }
 
 template<>

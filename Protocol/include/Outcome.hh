@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -21,13 +22,10 @@ enum class Kind {
 };
 
 inline std::string_view kind_name(Kind kind) {
-    switch (kind) {
-        case Kind::View: return "view";
-        case Kind::Change: return "change";
-        case Kind::Context: return "context";
-        case Kind::Unknown: return "unknown";
-    }
-    return "unknown";
+    static constexpr std::array<std::string_view, 4> names{
+        "view", "change", "context", "unknown"};
+    const auto index = static_cast<std::size_t>(kind);
+    return index < names.size() ? names[index] : names.back();
 }
 
 struct Outcome {

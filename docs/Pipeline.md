@@ -191,7 +191,7 @@ using ReadIntent = std::variant<ShowChildren, Show, HasChanged>;
 
 using TreeIntent =
     std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo,
-                 Front, Back, Set, SetModelKind, CreateNode, SetField>;
+                 Front, Back, Set, SetModelKind>;
 
 class ReadIntentFlow {
 public:
@@ -220,6 +220,11 @@ The two overloads are the authorization boundary:
 The interpreter-owned intent flow forwards to the Planner's staged path. It does not
 construct another `ir::Operation` internally.
 
+Failure is sticky for the lifetime of one flow. Once a read or write intent fails,
+subsequent calls return that same failure without reaching the Planner. A plugin cannot
+clear the failure by ignoring a returned `Outcome`, and the outer command therefore
+rolls back rather than committing work around a failed intent.
+
 ## Transactions
 
 The three command forms have distinct transaction ownership:
@@ -240,14 +245,28 @@ boundaries and are rejected from `ir::Flow`.
 
 ## Plugin registrations
 
-A data registration supplies a `TypeDescriptor` and a projector:
+A data registration supplies a `TypeDescriptor`. A virtual type additionally names the
+durable group marker that selects it and supplies a projector:
 
 ```C++
 using ProjectFunction =
-    std::optional<ProjectedEntity> (*)(
+    std::expected<ProjectedEntity, ir::Failure> (*)(
         ir::EntityRef node,
         ReadIntentFlow& intents);
+
+struct DataRegistration {
+    std::string plugin_id;
+    ir::TypeDescriptor descriptor;
+    std::string data_kind;
+    ProjectFunction project;
+};
 ```
+
+Only a `svg:g` anchor with a non-empty `data-kind` selects a projector. The selector is
+unique across all loaded projected types rather than scoped by base type. The interpreter
+performs one hash lookup and invokes exactly one projector; it never probes registrations
+in order. A selected projector's failure is final. An unmarked group or a marker with no
+loaded projector remains an ordinary `svg:g`.
 
 The projector may query tree and node views but cannot mutate the document.
 
@@ -266,9 +285,10 @@ struct OperationRegistration {
 };
 ```
 
-The Basic, Box, and Match DLLs register projectors and intent-only handlers. Basic's
-seven `create ...` forms are ordinary `UserWriteFn` commands that parse their
-arguments and emit closed `CreateNode` plus `WriteProperty` operations.
+The Basic DLL registers ordinary SVG descriptors without projectors. Box and Match
+register `box` and `match` projection selectors and intent-only handlers. Basic's seven
+`create ...` forms are ordinary `UserWriteFn` commands that parse their arguments and
+emit closed `CreateNode` plus `WriteProperty` operations.
 
 The runtime is atomic per module. Invalid facets, reserved/duplicate command names,
 invalid `(TypeId, OperationKind)` pairs, duplicate type handlers, or an ABI mismatch
@@ -325,15 +345,17 @@ it cannot substitute a different frontend command.
 The interpreter builds a transient projection index from the current backend tree:
 
 1. A storage-independent raw projection creates an entity for every SVG node.
-2. A data plugin may replace the projection for its anchor node using
-   `ReadIntentFlow`.
+2. A non-empty group `data-kind` selects its unique registered projector through one
+   hash lookup. An unregistered marker leaves the standard projection in place.
 3. The plugin may mark owned backend children as hidden.
 4. Hidden children and descendants are excluded from projected `show` views and target
    lookup. `tree` opts into raw `Show`, `ShowChildren`, and `Brief` operations, so it
    always reports the stored SVG node structure.
 
-Projection is recomputed after queries and document changes. Undo, redo, checkout,
-save/read, and restart do not preserve a second frontend model.
+The projection index is cached while the interpreter-visible tree and registrations are
+unchanged. Writes, merges, history/file operations, and restart invalidate it. Hidden
+state is propagated during the same DFS that builds the lookup maps, and one index
+serves target resolution, `show`, `children`, property access, and Brief generation.
 
 There is no frontend `ShowTree` operation. `ir::read_tree(ReadFlow&, root)` is a
 read-command helper that explicitly emits `Show`, `Brief`, and `ShowChildren`

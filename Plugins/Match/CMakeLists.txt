@@ -1,4 +1,8 @@
-add_library(SvgEditorMatchPlugin MODULE Match.cc)
+add_library(SvgEditorMatchPlugin MODULE
+    MatchCommand.cc
+    MatchPlugin.cc
+    MatchProjection.cc
+    MatchProperties.cc)
 set_target_properties(SvgEditorMatchPlugin PROPERTIES
     PREFIX ""
     OUTPUT_NAME "match")

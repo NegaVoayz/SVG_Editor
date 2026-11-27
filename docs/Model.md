@@ -98,6 +98,15 @@ an SVG field. This keeps `Length`, `Percentage`, and `Unset` distinct throughout
 the backend Protocol, Editor, FileSystem, and the frontend IR rather than collapsing
 them into a nullable union.
 
+## One SVG value parser
+
+Text that names a model value is parsed once in `ModelValue`: lengths, colours, paints,
+numbers, transforms, view boxes, text anchors, polygon points and opacity all return
+validated model types or `std::nullopt`. The Ui, IR and FileSystem value helpers are thin
+syntax-owner wrappers over that shared parser rather than independent grammars. A
+command, a property write and an SVG attribute therefore agree on units, finite-number
+checks, paint forms and polygon point-count rules before a transaction starts.
+
 ## The canvas, and the checkpoints
 
 The canvas is not a field of the document: it is the root `<svg>` element's own `width`
@@ -230,11 +239,10 @@ than another hive.
 
 Current-view reads resolve a virtual id to one target, O(1), and then pay for the payload
 copy at the API boundary. The Planner's `tree` view is a full walk plus one `Node` copy per
-row, and `find()` is still a walk, so a command naming an SVG id costs O(N) before any
-write. The handle form (`#<id>`) avoids that walk; an id index is the next read-side
-improvement. Resolving a handle uses `Document::has_node()`, so it does not copy the
-record merely to learn that the record exists; only a read that returns the payload pays
-for the copy.
+row. A command naming an SVG id resolves through the maintained name index, without a
+tree walk. The handle form (`#<id>`) continues to resolve the hive virtual id directly.
+Resolving a handle uses `Document::has_node()`, so it does not copy the record merely to
+learn that the record exists; only a read that returns the payload pays for the copy.
 
 History is the other axis. MVCCHive 2.2.0 keeps commit records and diffs in fixed-size
 blocked vectors, so appending a commit no longer copies the retained commit log. The
@@ -269,9 +277,11 @@ virtual id and keeps the log compact enough to scan cheaply.
 
 Handles are MVCCHive virtual ids. They are monotonically allocated and never
 reused, so a handle cannot silently name a different node later. The durable
-name of an element is still its SVG id attribute, which is what `find()` walks
-the tree for. Model keeps no separate id index, so the tree is the only index
-there is - anything not reachable from the root is unreachable.
+name of an element is its SVG id attribute. `TreeStore` maintains bidirectional
+`name -> Id` and `Id -> name` indexes for the current checkout. Commit, undo, redo and
+checkout update those indexes from hive diffs; load and reset rebuild them. A transaction
+keeps a staged name overlay so created, renamed and erased names resolve immediately while
+rollback discards the overlay without touching the baseline.
 
 `no_id` is `std::numeric_limits<Id>::max()`, and `Id` has the same 64-bit width
 as a hive virtual id. Nothing is reserved in front of the first record: the root
@@ -336,8 +346,14 @@ baseline, and `save` consumes no id because it changes no tree. The loader clear
 the arena without committing a placeholder, then creates the real root in its
 first bounded chunk; a small file therefore advances the visible sequence by
 exactly one. Larger files may use additional internal chunk commits, with the last
-one becoming the baseline. The coordinator observes automatic ids so a later
-explicit commit cannot collide with one.
+one becoming the baseline.
+
+In MVCCHive 2.2.0 an automatic id is the parent id plus one, so a branch could
+reuse an id already issued on the discarded tail. `TreeStore` therefore tracks
+whether its transaction staged an edit: a non-empty argument-free commit asks the
+process-wide allocator for a fresh id, while a truly empty argument-free commit
+uses the hive no-op path and preserves the redo tail. An explicit commit id,
+including an empty one used to align another hive, keeps the caller's id.
 
 ## The transform
 
@@ -484,8 +500,6 @@ path is checked rather than only relying on the fixture's current attributes.
 - the strict SVG subset has no path data, gradients or other paint-server definitions,
   style sheets, alpha channels, masks or filters. A file using them is refused
   until the corresponding model value and exhaustive visitors exist.
-- a `find()` index: the view walks the tree on every call, which cannot go stale
-  and is cheap enough while the tree is small.
 - retention: the hive offers `prune_before` and `clear_history`, and `TreeStore` uses
   the latter at checkpoints. It holds only the current checkout snapshot, not one per
   history step. A retention policy that drops old commits and then prunes the hive is

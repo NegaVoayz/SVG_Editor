@@ -9,7 +9,14 @@ add_library(Model
     src/Document.cc
     src/History.cc
     src/Units.cc
-    src/TreeStore.cc)
+    src/TreeStore.cc
+    src/TreeStoreEdit.cc
+    src/TreeStoreHistory.cc
+    src/ValueParserCore.cc
+    src/ValueParserSupport.cc
+    src/ValueParserTransform.cc
+    src/TreeStoreRead.cc
+    src/TreeStoreSupport.cc)
 add_library(SvgEditor::Model ALIAS Model)
 
 target_compile_features(Model PUBLIC cxx_std_23)

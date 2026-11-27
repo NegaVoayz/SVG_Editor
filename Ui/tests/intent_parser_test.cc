@@ -39,21 +39,23 @@ void check(bool condition, const char* expression, int line) {
 
 template<typename T>
 bool holds(const Request& line) {
-    if constexpr (std::is_same_v<T, DisplayZoom>) {
-        return std::holds_alternative<DisplayZoom>(line);
-    } else {
-        return std::holds_alternative<Intent>(line) &&
-               std::holds_alternative<T>(std::get<Intent>(line));
-    }
+    return std::holds_alternative<Intent>(line) &&
+           std::holds_alternative<T>(std::get<Intent>(line));
+}
+
+template<>
+bool holds<DisplayZoom>(const Request& line) {
+    return std::holds_alternative<DisplayZoom>(line);
 }
 
 template<typename T>
 const T& as(const Request& line) {
-    if constexpr (std::is_same_v<T, DisplayZoom>) {
-        return std::get<DisplayZoom>(line);
-    } else {
-        return std::get<T>(std::get<Intent>(line));
-    }
+    return std::get<T>(std::get<Intent>(line));
+}
+
+template<>
+const DisplayZoom& as<DisplayZoom>(const Request& line) {
+    return std::get<DisplayZoom>(line);
 }
 
 bool refuses(const Request& line) { return std::holds_alternative<ParseError>(line); }
@@ -65,7 +67,7 @@ const std::string& complaint(const Request& line) {
 
 #define CHECK(condition) check((condition), #condition, __LINE__)
 
-int main() {
+void check_properties_and_motion() {
     const Request set_x = parse("set box x 50");
     CHECK(holds<Set>(set_x));
     if (holds<Set>(set_x)) {
@@ -86,12 +88,16 @@ int main() {
     CHECK(holds<Move>(parse("move layer 5 6 params cascade")));
     CHECK(refuses(parse("move layer 1 1 transform cascade")));
     CHECK(refuses(parse("move layer 1 1 sideways")));
+}
 
+void check_scale_request() {
     const Request scaled = parse("scale layer 2.5");
     CHECK(holds<ScaleBy>(scaled));
     if (holds<ScaleBy>(scaled)) CHECK(as<ScaleBy>(scaled).factor == 2.5F);
     CHECK(refuses(parse("scale layer wide")));
+}
 
+void check_group_request() {
     const Request grouped = parse("group pair box ruler");
     CHECK(holds<Group>(grouped));
     if (holds<Group>(grouped)) {
@@ -99,12 +105,16 @@ int main() {
         CHECK(as<Group>(grouped).nodes.size() == 2);
     }
     CHECK(refuses(parse("group pair")));
+}
 
+void check_delete_request() {
     const Request deleted = parse("delete #3");
     CHECK(holds<Delete>(deleted));
     if (holds<Delete>(deleted)) CHECK(as<Delete>(deleted).node.id == "#3");
     CHECK(holds<Delete>(parse("delete /")));
+}
 
+void check_frontend_requests() {
     CHECK(command_registry.find("show")->read_flow != nullptr);
     CHECK(refuses(parse("show box")));
 
@@ -123,7 +133,16 @@ int main() {
               "error: unknown shape type: rect (is the plugin loaded?)");
     }
 
-    const std::vector<std::string> set_tokens = tokenize("set r fill rgb(0, 255, 0)");
+    CHECK(std::holds_alternative<Help>(parse("help")));
+    CHECK(std::holds_alternative<Exit>(parse("exit")));
+    CHECK(holds<op::ListDirectory>(parse("dir")));
+    CHECK(refuses(parse("dir extra")));
+    CHECK(refuses(parse("frobnicate")));
+}
+
+void check_token_grammar() {
+    const std::vector<std::string> set_tokens =
+        tokenize("set r fill rgb(0, 255, 0)");
     CHECK(set_tokens.size() == 4);
     if (set_tokens.size() == 4) CHECK(set_tokens[3] == "rgb(0, 255, 0)");
     CHECK(holds<Set>(parse_tokens(set_tokens)));
@@ -134,12 +153,14 @@ int main() {
     if (holds<Set>(transformed)) {
         CHECK(as<Set>(transformed).value == "rotate(30 10 20) skewX(15)");
     }
+}
 
-    CHECK(std::holds_alternative<Help>(parse("help")));
-    CHECK(std::holds_alternative<Exit>(parse("exit")));
-    CHECK(holds<op::ListDirectory>(parse("dir")));
-    CHECK(refuses(parse("dir extra")));
-    CHECK(refuses(parse("frobnicate")));
-
+int main() {
+    check_properties_and_motion();
+    check_scale_request();
+    check_group_request();
+    check_delete_request();
+    check_frontend_requests();
+    check_token_grammar();
     return failures == 0 ? 0 : 1;
 }

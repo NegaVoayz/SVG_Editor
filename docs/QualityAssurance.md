@@ -25,9 +25,9 @@ round trips.
 
 | metric | recorded value |
 | --- | ---: |
-| Source commits at the validated snapshot | 189 |
+| Source commits at the validated snapshot | 201 |
 | CTest registrations | 155 |
-| static_assert occurrences | 77 |
+| static_assert occurrences | 73 |
 | source files containing static_assert | 22 |
 
 The `consistency` test recomputes these values. A mismatch fails the suite so the recorded
@@ -65,6 +65,8 @@ the project.
 - Do not commit with compiler warnings; warnings are errors for project sources.
 - Do not accept a new user-facing command without parser, rendering and CLI coverage.
 - Do not accept a new frontend type without IR projection and schema validation.
+- Do not accept a projector without a globally unique `data-kind` selector, explicit
+  failure propagation, and coverage proving unrelated projectors are not invoked.
 - Do not accept a new `(TypeId, OperationKind)` handler without positive coverage and
   rollback after a later intent or command failure.
 - Do not add a plugin type whose exported properties bypass its `SetProperty` handler;

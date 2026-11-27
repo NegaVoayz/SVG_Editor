@@ -8,7 +8,7 @@ include(FetchContent)
 
 set(SVG_EDITOR_MVCCHIVE_REPOSITORY "https://github.com/NegaVoayz/MVCCHive.git"
     CACHE STRING "Repository the MVCCHive dependency is fetched from")
-set(SVG_EDITOR_MVCCHIVE_TAG "02736a8f6fbede4cb7c7b0d5ca4f601ca341f4e1"
+set(SVG_EDITOR_MVCCHIVE_TAG "v2.2.0"
     CACHE STRING "Tag or commit of MVCCHive to check out")
 
 # A package config found by find_package wins, and the local-dep preset points

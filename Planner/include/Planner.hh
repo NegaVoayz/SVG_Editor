@@ -3,12 +3,12 @@
 #include <span>
 #include <generator>
 #include <string>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "Document.hh"
 #include "Editor.hh"
+#include "Exhaustive.hh"
 #include "FileSystem.hh"
 #include "Intent.hh"
 #include "Outcome.hh"
@@ -63,20 +63,27 @@ private:
     // to have a route of its own below, and one that has neither reaches the build
     // error, which names its type.
     template<typename T>
-    Outcome handle(const T& intent) {
-        if constexpr (std::is_constructible_v<ChangeIntent, T>) {
-            if (!document_.has_document()) return no_document(Kind::Change);
-            return editor_.translate(ChangeIntent{intent});
-        } else if constexpr (std::is_constructible_v<FileIntent, T>) {
-            const Outcome outcome = filesystem_.translate(FileIntent{intent});
-            // Directory queries are file-level reads, not context changes. Only the
-            // context outcomes can have moved the document's history baseline.
-            if (outcome.ok() && outcome.kind != Kind::View) editor_.refresh_history();
-            return outcome;
-        } else {
-            static_assert(false, "the Planner has no route for this intent");
-            return refused(Kind::Unknown, fault::InternalError{});
+    Outcome handle(const T&) {
+        static_assert(always_false<T>,
+                      "the Planner has no route for this intent");
+        return refused(Kind::Unknown, fault::InternalError{});
+    }
+
+    template<typename T>
+    Outcome change(const T& intent) {
+        if (!document_.has_document()) return no_document(Kind::Change);
+        return editor_.translate(ChangeIntent{intent});
+    }
+
+    template<typename T>
+    Outcome context(const T& intent) {
+        const Outcome outcome = filesystem_.translate(FileIntent{intent});
+        // Directory queries are file-level reads, not context changes. Only the
+        // context outcomes can have moved the document's history baseline.
+        if (outcome.ok() && outcome.kind != Kind::View) {
+            editor_.refresh_history();
         }
+        return outcome;
     }
 
     Document& document_;

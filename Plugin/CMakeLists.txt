@@ -11,7 +11,10 @@ target_link_libraries(PluginApi
         SvgEditor::Model
         SvgEditor::Warnings)
 
-add_library(Plugin src/Runtime.cc)
+add_library(Plugin
+    src/Runtime.cc
+    src/PluginRuntimeLoad.cc
+    src/PluginRegistration.cc)
 add_library(SvgEditor::Plugin ALIAS Plugin)
 target_link_libraries(Plugin
     PUBLIC

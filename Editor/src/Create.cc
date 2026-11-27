@@ -5,11 +5,10 @@
 // The second level of the dispatch lives here too: `handle<Create>` is the question of which
 // element a create holds, asked where the builders it may answer with are.
 #include <cmath>
-#include <functional>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -35,65 +34,6 @@ Node element(std::string svg_id, std::variant<Shape, Container, Text> body) {
 // the element, rather than in a string field of it.
 Node characters(std::string content) { return Node{PlainText{std::move(content)}}; }
 
-LengthPercentage zero() { return Length{0.0F, Length::Unit::UserUnit}; }
-
-using ElementBuilder = Subtree (*)(const std::string&);
-
-Subtree rect_element(const std::string& id) {
-    return Subtree{element(id, Shape{Shape::Rect{zero(), zero(), zero(), zero()}}), {}};
-}
-
-Subtree circle_element(const std::string& id) {
-    return Subtree{element(id, Shape{Shape::Circle{zero(), zero(), zero()}}), {}};
-}
-
-Subtree ellipse_element(const std::string& id) {
-    return Subtree{element(id, Shape{Shape::Ellipse{zero(), zero(), zero(), zero()}}),
-                   {}};
-}
-
-Subtree line_element(const std::string& id) {
-    return Subtree{element(id, Shape{Shape::Line{zero(), zero(), zero(), zero()}}), {}};
-}
-
-Subtree polygon_element(const std::string& id) {
-    return Subtree{element(id, Shape{Shape::Polygon{}}), {}};
-}
-
-Subtree text_element(const std::string& id) {
-    Text text;
-    text.child_attr = ChildAttr{};
-    return Subtree{element(id, std::move(text)), {Subtree{characters(""), {}}}};
-}
-
-Subtree group_element(const std::string& id) {
-    return Subtree{element(id, Container{ChildAttr{}, Container::Group{}}), {}};
-}
-
-struct StringHash {
-    using is_transparent = void;
-
-    [[nodiscard]] std::size_t operator()(std::string_view value) const noexcept {
-        return std::hash<std::string_view>{}(value);
-    }
-};
-
-const std::unordered_map<std::string_view, ElementBuilder, StringHash, std::equal_to<>>&
-element_builders() {
-    static const std::unordered_map<std::string_view, ElementBuilder, StringHash,
-                                    std::equal_to<>>
-        values{
-            {"rect", &rect_element},
-            {"circle", &circle_element},
-            {"ellipse", &ellipse_element},
-            {"line", &line_element},
-            {"polygon", &polygon_element},
-            {"text", &text_element},
-            {"g", &group_element},
-        };
-    return values;
-}
-
 void fill(Node& payload, const std::optional<Color>& color) {
     if (!color) return;
     std::get<SVGNode>(payload).paint_attr.fill = Paint{*color};
@@ -116,72 +56,113 @@ std::optional<Refusal> nonnegative(std::string_view attribute, LengthPercentage 
     return std::nullopt;
 }
 
-std::optional<Refusal> dimension_problem(const CreateRect& intent) {
-    if (std::optional<Refusal> problem = finite_length("x", intent.x)) return problem;
-    if (std::optional<Refusal> problem = finite_length("y", intent.y)) return problem;
-    if (std::optional<Refusal> problem = nonnegative("width", intent.width)) return problem;
-    return nonnegative("height", intent.height);
-}
-
-std::optional<Refusal> dimension_problem(const CreateCircle& intent) {
-    if (std::optional<Refusal> problem = finite_length("cx", intent.cx)) return problem;
-    if (std::optional<Refusal> problem = finite_length("cy", intent.cy)) return problem;
-    return nonnegative("r", intent.r);
-}
-
-std::optional<Refusal> dimension_problem(const CreateEllipse& intent) {
-    if (std::optional<Refusal> problem = finite_length("cx", intent.cx)) return problem;
-    if (std::optional<Refusal> problem = finite_length("cy", intent.cy)) return problem;
-    if (std::optional<Refusal> problem = nonnegative("rx", intent.rx)) return problem;
-    return nonnegative("ry", intent.ry);
-}
-
-std::optional<Refusal> dimension_problem(const CreateLine& intent) {
-    if (std::optional<Refusal> problem = finite_length("x1", intent.x1)) return problem;
-    if (std::optional<Refusal> problem = finite_length("y1", intent.y1)) return problem;
-    if (std::optional<Refusal> problem = finite_length("x2", intent.x2)) return problem;
-    return finite_length("y2", intent.y2);
-}
-
-std::optional<Refusal> dimension_problem(const CreatePolygon& intent) {
-    if (intent.points.size() < 3) return fault::InvalidPoints{};
-    for (const Shape::Point& point : intent.points) {
-        if (std::optional<Refusal> problem = finite_length("x", point.x)) return problem;
-        if (std::optional<Refusal> problem = finite_length("y", point.y)) return problem;
+std::optional<Refusal> first_problem(
+    std::initializer_list<std::optional<Refusal>> problems) {
+    for (const std::optional<Refusal>& problem : problems) {
+        if (problem) return problem;
     }
     return std::nullopt;
 }
 
+std::optional<Refusal> dimension_problem(const CreateRect& intent) {
+    return first_problem({finite_length("x", intent.x),
+                          finite_length("y", intent.y),
+                          nonnegative("width", intent.width),
+                          nonnegative("height", intent.height)});
+}
+
+std::optional<Refusal> dimension_problem(const CreateCircle& intent) {
+    return first_problem({finite_length("cx", intent.cx),
+                          finite_length("cy", intent.cy),
+                          nonnegative("r", intent.r)});
+}
+
+std::optional<Refusal> dimension_problem(const CreateEllipse& intent) {
+    return first_problem({finite_length("cx", intent.cx),
+                          finite_length("cy", intent.cy),
+                          nonnegative("rx", intent.rx),
+                          nonnegative("ry", intent.ry)});
+}
+
+std::optional<Refusal> dimension_problem(const CreateLine& intent) {
+    return first_problem({finite_length("x1", intent.x1),
+                          finite_length("y1", intent.y1),
+                          finite_length("x2", intent.x2),
+                          finite_length("y2", intent.y2)});
+}
+
+std::optional<Refusal> point_problem(const std::vector<Shape::Point>& points) {
+    for (const Shape::Point& point : points) {
+        if (std::optional<Refusal> problem =
+                first_problem({finite_length("x", point.x),
+                               finite_length("y", point.y)})) {
+            return problem;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Refusal> dimension_problem(const CreatePolygon& intent) {
+    // A generic frontend create makes the empty payload first and fills its
+    // points through the same transaction. The Basic command parser still requires
+    // three points before it emits that plan.
+    if (intent.points.empty()) return std::nullopt;
+    if (intent.points.size() < 3) return fault::InvalidPoints{};
+    return point_problem(intent.points);
+}
+
 std::optional<Refusal> dimension_problem(const CreateText& intent) {
-    if (std::optional<Refusal> problem = finite_length("x", intent.x)) return problem;
-    return finite_length("y", intent.y);
+    return first_problem(
+        {finite_length("x", intent.x), finite_length("y", intent.y)});
 }
 
 std::optional<Refusal> dimension_problem(const CreateGroup&) { return std::nullopt; }
 
-std::optional<Refusal> dimension_problem(const CreateNode& intent) {
-    if (!element_builders().contains(intent.kind)) {
-        return fault::InternalError{};
+std::optional<Refusal> dimension_problem(const CreateContainer&) { return std::nullopt; }
+std::optional<Refusal> dimension_problem(const CreateTextContainer&) { return std::nullopt; }
+
+std::optional<Refusal> id_shape_problem(std::string_view id) {
+    if (!valid_svg_id(id)) return fault::InvalidId{std::string{id}};
+    if (reserved_svg_id(id)) return fault::ReservedId{std::string{id}};
+    return std::nullopt;
+}
+
+std::optional<Refusal> duplicate_id_problem(
+    const Transaction& transaction, const std::string& id,
+    std::unordered_set<std::string>& seen) {
+    if (transaction.find(id) || !seen.insert(id).second) {
+        return fault::DuplicateId{id};
     }
     return std::nullopt;
 }
 
-Subtree raw_element(const std::string& kind, const std::string& id) {
-    const auto builder = element_builders().find(kind);
-    return builder == element_builders().end() ? Subtree{} : builder->second(id);
+std::optional<Refusal> element_id_problem(
+    const Transaction& transaction, const SVGNode& element,
+    std::unordered_set<std::string>& seen) {
+    const std::string& id = element.identity_attr.id;
+    if (std::optional<Refusal> problem = id_shape_problem(id)) return problem;
+    return duplicate_id_problem(transaction, id, seen);
 }
 
-std::optional<Refusal> subtree_id_problem(const Transaction& transaction, const Subtree& subtree,
-                                          std::unordered_set<std::string>& seen) {
-    if (std::holds_alternative<SVGNode>(subtree.payload)) {
-        const SVGNode& element = std::get<SVGNode>(subtree.payload);
-        const std::string& id = element.identity_attr.id;
-        if (!valid_svg_id(id)) return fault::InvalidId{id};
-        if (reserved_svg_id(id)) return fault::ReservedId{id};
-        if (transaction.find(id) || !seen.insert(id).second) return fault::DuplicateId{id};
+std::optional<Refusal> payload_id_problem(
+    const Transaction& transaction, const Node& payload,
+    std::unordered_set<std::string>& seen) {
+    if (!std::holds_alternative<SVGNode>(payload)) return std::nullopt;
+    return element_id_problem(transaction, std::get<SVGNode>(payload), seen);
+}
+
+std::optional<Refusal> subtree_id_problem(
+    const Transaction& transaction, const Subtree& subtree,
+    std::unordered_set<std::string>& seen) {
+    if (std::optional<Refusal> problem =
+            payload_id_problem(transaction, subtree.payload, seen)) {
+        return problem;
     }
     for (const Subtree& child : subtree.children) {
-        if (std::optional<Refusal> problem = subtree_id_problem(transaction, child, seen)) return problem;
+        if (std::optional<Refusal> problem =
+                subtree_id_problem(transaction, child, seen)) {
+            return problem;
+        }
     }
     return std::nullopt;
 }
@@ -198,8 +179,15 @@ Subtree Editor::new_element(const CreateGroup& intent) const {
     return Subtree{make_group(intent.id), {}};
 }
 
-Subtree Editor::new_element(const CreateNode& intent) const {
-    return raw_element(intent.kind, intent.id);
+Subtree Editor::new_element(const CreateContainer& intent) const {
+    return Subtree{element(intent.id, Container{ChildAttr{}, intent.kind}), {}};
+}
+
+Subtree Editor::new_element(const CreateTextContainer& intent) const {
+    Text text;
+    text.child_attr = ChildAttr{};
+    text.specific = intent.kind;
+    return Subtree{element(intent.id, std::move(text)), {}};
 }
 
 Subtree Editor::new_element(const CreateRect& intent) const {
@@ -271,6 +259,40 @@ template<> Outcome Editor::handle<Create>(const Create& intent) {
     return std::visit([this](const auto& element) { return handle(element); }, intent);
 }
 
-template<> Outcome Editor::handle<CreateNode>(const CreateNode& intent) {
+template<> Outcome Editor::handle<CreateRect>(const CreateRect& intent) {
+    return create(intent);
+}
+
+template<> Outcome Editor::handle<CreateCircle>(const CreateCircle& intent) {
+    return create(intent);
+}
+
+template<> Outcome Editor::handle<CreateEllipse>(const CreateEllipse& intent) {
+    return create(intent);
+}
+
+template<> Outcome Editor::handle<CreateLine>(const CreateLine& intent) {
+    return create(intent);
+}
+
+template<> Outcome Editor::handle<CreatePolygon>(const CreatePolygon& intent) {
+    return create(intent);
+}
+
+template<> Outcome Editor::handle<CreateText>(const CreateText& intent) {
+    return create(intent);
+}
+
+template<> Outcome Editor::handle<CreateGroup>(const CreateGroup& intent) {
+    return create(intent);
+}
+
+template<> Outcome Editor::handle<CreateContainer>(
+    const CreateContainer& intent) {
+    return create(intent);
+}
+
+template<> Outcome Editor::handle<CreateTextContainer>(
+    const CreateTextContainer& intent) {
     return create(intent);
 }

@@ -15,10 +15,11 @@ type handler, or expose backend handles to Ui.
 
 ## ABI
 
-The current ABI version is `11`. This is a breaking revision from ABI 10 because brief
-registration adds a plugin callback and generator type. The backend read vocabulary also
-now exposes `ShowChildren` instead of the former whole-tree request, and IR carries the
-joined `BriefView`. Earlier plugins must be rebuilt against the new headers.
+The current ABI version is `13`. Relative to ABI 11, projected registrations carry a
+validated `DataKind` instead of an unchecked marker string, and the closed backend tree
+vocabulary includes typed container/text-container creation and the typed `Set` variant.
+The backend read vocabulary exposes `ShowChildren`, and IR carries the joined `BriefView`.
+Earlier plugins must be rebuilt against the new headers.
 
 Plugins must use the host's C++23 compiler, standard library, and process runtime.
 Every module exports:
@@ -79,7 +80,8 @@ Access is one of `Read`, `Write`, or `ReadWrite`; level is one of `File`, `Tree`
 
 ## Data plugins
 
-A data registration supplies a `TypeDescriptor` and a projector:
+A data registration supplies a `TypeDescriptor`. A virtual type names the group
+`data-kind` that selects it and supplies a projector:
 
 ```C++
 struct TypeDescriptor {
@@ -90,13 +92,14 @@ struct TypeDescriptor {
 };
 
 using ProjectFunction =
-    std::optional<ProjectedEntity> (*)(
+    std::expected<ProjectedEntity, ir::Failure> (*)(
         ir::EntityRef node,
         ReadIntentFlow& intents);
 
 struct DataRegistration {
     std::string plugin_id;
     ir::TypeDescriptor descriptor;
+    std::optional<DataKind> data_kind;
     ProjectFunction project;
 };
 ```
@@ -120,11 +123,21 @@ target resolution, while the owning type handler may address their concrete back
 ids through the Intent values it emits. `tree` deliberately uses the raw SVG projection
 and never substitutes a virtual node for its stored anchor.
 
-The Basic DLL registers the ordinary SVG types, including `svg:svg`, `svg:g`,
-`svg:rect`, `svg:circle`, `svg:ellipse`, `svg:line`, `svg:polygon`, `svg:text`, and the
-related container/text types. Ordinary SVG descriptors use their own type as
-`base_type`; Box and Match use `svg:g`. A valid virtual projection takes precedence;
-without one, the raw standard projection remains visible.
+Virtual types are selected only by a group `data-kind`; an unmarked group never
+receives a projector. Box and Match use `svg:g` as `base_type` and `box` / `match` as
+their selectors. The selector is global: loading rejects a `data-kind` already claimed by
+any projected type, even if another registration names a different base type. The
+interpreter then performs one hash lookup per anchored group.
+
+A selected projector returns either a `ProjectedEntity` or a typed `ir::Failure`.
+Failure, an exception, a mismatched entity id, an invalid schema, or a hidden id that is
+not a direct child fails the whole projection chain; no later registration or raw
+fallback is attempted. A `data-kind` with no loaded projector is deliberately different:
+it remains an ordinary SVG group so files stay readable without the optional plugin.
+
+The Basic DLL registers ordinary SVG descriptors with no projector, including `svg:svg`,
+`svg:g`, `svg:rect`, `svg:circle`, `svg:ellipse`, `svg:line`, `svg:polygon`,
+`svg:text`, and the related container/text types.
 
 `base_type` describes the storage/projection ancestry. It is not a handler fallback.
 
@@ -168,9 +181,9 @@ immediate `unsupported-operation` failure. It never retries the operation on
 `base_type`.
 
 The handler owns the type-specific translation. For example, a container's
-`SetProperty` handler can inspect the semantic property and emit one or more
-`SetField` intents; a structure handler can choose the exact `Create`, `Delete`,
-`Move`, or ordering intents needed by that type.
+`SetProperty` handler can inspect the semantic property and emit typed `Set`
+alternatives; a structure handler can choose the exact `Create`, `Delete`, `Move`,
+or ordering intents needed by that type.
 
 ## Intent-only handler output
 
@@ -181,7 +194,7 @@ using ReadIntent = std::variant<ShowChildren, Show, HasChanged>;
 
 using TreeIntent =
     std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo,
-                 Front, Back, Set, SetModelKind, CreateNode, SetField>;
+                 Front, Back, Set, SetModelKind>;
 
 class ReadIntentFlow {
 public:
@@ -198,6 +211,10 @@ public:
 Both overloads execute immediately. A handler may issue intents in any dynamic order
 and may branch on returned outcomes. Reads see all writes already staged by the same
 outer transaction.
+
+The first failed intent is sticky. Later `execute` calls return that failure without
+dispatching another Intent, so ignoring a rejected nested result cannot let the command
+report success or commit partial work.
 
 The closed intent sets enforce the boundary:
 
@@ -335,7 +352,7 @@ g#status [data-kind="box" in the stored SVG]
 `create box` is a WriteFn command that creates the group, marker, rectangle, text, and
 requested properties in one transaction. The projector exposes one `box#status`
 entity. Its `SetProperty` handler translates properties such as fill and geometry into
-the required concrete `SetField` intents.
+the required concrete typed `Set` alternatives.
 
 The stored `data-kind` property is a durable Model marker. The Box brief plugin adds
 `(box)` after either the projected box fields or the raw `g#status` anchor. A modified
@@ -366,6 +383,6 @@ The CLI resolves plugins from the `plugins` directory beside `svg-editor.exe`.
 plugins. DLLs load in case-insensitive filename order and remain loaded until process
 shutdown.
 
-Core command names win. A DLL with an ABI other than version `11` is rejected before
+Core command names win. A DLL with an ABI other than version `13` is rejected before
 any host callback is made. Each module's registrations are validated and published
 atomically.

@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "Ir.hh"
 
@@ -13,6 +14,8 @@ namespace svg_editor::ir {
 std::string escape_for_display(std::string_view text);
 std::string quote_if_needed(std::string_view text);
 std::string quoted(std::string_view text);
+std::string property_display_text(const Property& property);
+std::vector<Property> display_properties(const Entity& entity);
 std::string entity_name(const Entity& entity);
 std::string entity_details(const Entity& entity);
 std::string entity_brief(const Entity& entity);

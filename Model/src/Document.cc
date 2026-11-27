@@ -23,6 +23,13 @@ Links links_of(const Node& node) {
         node);
 }
 
+std::optional<std::string> svg_id_of(const Node& node) {
+    if (!std::holds_alternative<SVGNode>(node)) return std::nullopt;
+    const std::string& id = std::get<SVGNode>(node).identity_attr.id;
+    if (id.empty()) return std::nullopt;
+    return id;
+}
+
 }  // namespace
 
 Id Document::root() const { return store_.root(); }
@@ -49,24 +56,7 @@ std::optional<Id> Document::parent(Id node) const {
 }
 
 std::optional<Id> Document::find(std::string_view svg_id) const {
-    if (svg_id.empty()) return std::nullopt;
-    if (!has_document()) return std::nullopt;
-
-    // No index yet: a walk cannot go stale, and the tree is small. The arena hands
-    // out no way to list its rows, so the tree is the only index there is.
-    std::vector<Id> pending{store_.root()};
-    while (!pending.empty()) {
-        const Id current = pending.back();
-        pending.pop_back();
-        if (!store_.has_node(current)) continue;
-        if (const Node& payload = store_.record(current);
-            std::holds_alternative<SVGNode>(payload) &&
-            std::get<SVGNode>(payload).identity_attr.id == svg_id) {
-            return current;
-        }
-        for (const Id child : store_.children(current)) pending.push_back(child);
-    }
-    return std::nullopt;
+    return store_.find(svg_id);
 }
 
 std::size_t Document::element_count() const {
@@ -187,22 +177,9 @@ std::optional<Id> Transaction::parent(Id id) const {
 
 std::optional<Id> Transaction::find(std::string_view svg_id) const {
     if (svg_id.empty()) return std::nullopt;
-    const Id start = root();
-    if (start == no_id) return std::nullopt;
-
-    std::vector<Id> pending{start};
-    while (!pending.empty()) {
-        const Id current = pending.back();
-        pending.pop_back();
-        const std::optional<Node> payload = node(current);
-        if (!payload) continue;
-        if (std::holds_alternative<SVGNode>(*payload) &&
-            std::get<SVGNode>(*payload).identity_attr.id == svg_id) {
-            return current;
-        }
-        for (const Id child : children(current)) pending.push_back(child);
-    }
-    return std::nullopt;
+    const auto staged = staged_names_.find(svg_id);
+    if (staged != staged_names_.end()) return staged->second;
+    return document_.store_.find(svg_id);
 }
 
 Id Transaction::append_child(Id parent, Node payload) { return insert_at(parent, no_id, std::move(payload)); }
@@ -217,7 +194,16 @@ void Transaction::attach_last(Id parent, Id node) { attach_at(parent, no_id, nod
 
 Id Transaction::insert_at(Id parent, Id before, Node payload) {
     require_open();
+    const std::optional<std::string> name = svg_id_of(payload);
+    if (name) {
+        const std::optional<Id> existing = find(*name);
+        if (existing) {
+            throw std::invalid_argument("Transaction: duplicate SVG id '" +
+                                        std::string{*name} + "'");
+        }
+    }
     const Id node = document_.store_.insert_at(edit_, parent, before, std::move(payload));
+    if (name) staged_names_[std::string{*name}] = node;
     changed_ = true;
     return node;
 }
@@ -230,7 +216,21 @@ void Transaction::attach_at(Id parent, Id before, Id node) {
 
 void Transaction::update(Id node, Node payload) {
     require_open();
+    const std::optional<Node> previous = this->node(node);
+    if (!previous) throw std::out_of_range("Transaction: no live node at this id");
+
+    const std::optional<std::string> old_name = svg_id_of(*previous);
+    const std::optional<std::string> new_name = svg_id_of(payload);
+    if (new_name) {
+        const std::optional<Id> existing = find(*new_name);
+        if (existing && *existing != node) {
+            throw std::invalid_argument("Transaction: duplicate SVG id '" +
+                                        std::string{*new_name} + "'");
+        }
+    }
     document_.store_.update(edit_, node, std::move(payload));
+    if (old_name) staged_names_[std::string{*old_name}] = std::nullopt;
+    if (new_name) staged_names_[std::string{*new_name}] = node;
     changed_ = true;
 }
 
@@ -244,6 +244,13 @@ void Transaction::erase(Id node) {
         if (erased_.contains(current)) continue;
         for (const Id child : children(current)) pending.push_back(child);
         removed.push_back(current);
+    }
+    for (const Id current : removed) {
+        const std::optional<Node> payload = this->node(current);
+        if (!payload) continue;
+        if (const std::optional<std::string> name = svg_id_of(*payload)) {
+            staged_names_[std::string{*name}] = std::nullopt;
+        }
     }
     erased_.insert(removed.begin(), removed.end());
     document_.store_.erase_subtree(edit_, node);

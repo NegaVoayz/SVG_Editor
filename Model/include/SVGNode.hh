@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <concepts>
 #include <optional>
 #include <string>
@@ -106,12 +107,10 @@ struct Subtree {
 };
 
 inline std::string_view text_anchor_text(Text::Anchor anchor) {
-    switch (anchor) {
-        case Text::Anchor::Start: return "start";
-        case Text::Anchor::Middle: return "middle";
-        case Text::Anchor::End: return "end";
-    }
-    return "start";
+    static constexpr std::array<std::string_view, 3> names{
+        "start", "middle", "end"};
+    const auto index = static_cast<std::size_t>(anchor);
+    return index < names.size() ? names[index] : names.front();
 }
 
 inline std::string to_text(const Container::ViewBox& box) {
@@ -124,13 +123,19 @@ inline std::string svg_text(const Container::ViewBox& box) {
            exact_number_text(box.width) + " " + exact_number_text(box.height);
 }
 
+inline std::string point_text(const Shape::Point& point, bool exact) {
+    std::string text =
+        exact ? svg_text(point.x) : to_text(point.x);
+    text += ',';
+    text += exact ? svg_text(point.y) : to_text(point.y);
+    return text;
+}
+
 inline std::string points_text(const std::vector<Shape::Point>& points, bool exact) {
     std::string text;
     for (const Shape::Point& point : points) {
         if (!text.empty()) text += ' ';
-        text += exact ? svg_text(point.x) : to_text(point.x);
-        text += ',';
-        text += exact ? svg_text(point.y) : to_text(point.y);
+        text += point_text(point, exact);
     }
     return text;
 }

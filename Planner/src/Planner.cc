@@ -19,6 +19,14 @@
 
 namespace {
 
+template<typename... Functions>
+struct Overload : Functions... {
+    using Functions::operator()...;
+};
+
+template<typename... Functions>
+Overload(Functions...) -> Overload<Functions...>;
+
 template<typename T>
 ElementData element_data_of(const T&) {
     static_assert(always_false<T>, "no view projection for this element payload");
@@ -88,21 +96,57 @@ std::optional<NodeParent> parent_of(const Editor& editor, Id node) {
     return NodeParent{*parent, std::get<ElementShape>(shape_of(*payload))};
 }
 
-std::optional<Id> look_up(const Editor& editor, const NodeRef& reference) {
-    if (std::holds_alternative<RootRef>(reference)) {
+struct NodeLookup {
+    const Editor& editor;
+
+    std::optional<Id> operator()(const RootRef&) const {
         const Id root = editor.root();
         return root == no_id ? std::nullopt : std::optional<Id>{root};
     }
-    if (std::holds_alternative<HandleRef>(reference)) {
-        const Id id = std::get<HandleRef>(reference).id;
+
+    std::optional<Id> operator()(const HandleRef& reference) const {
+        const Id id = reference.id;
         return editor.view_node(id) ? std::optional<Id>{id} : std::nullopt;
     }
-    const std::string& name = std::get<SvgIdRef>(reference).name;
-    if (name == "svg") {
-        const Id root = editor.root();
-        if (root != no_id) return root;
+
+    std::optional<Id> operator()(const SvgIdRef& reference) const {
+        if (reference.name == "svg") {
+            const Id root = editor.root();
+            if (root != no_id) return root;
+        }
+        return editor.view_find(reference.name);
     }
-    return editor.view_find(name);
+};
+
+std::optional<Id> look_up(const Editor& editor, const NodeRef& reference) {
+    return std::visit(NodeLookup{editor}, reference);
+}
+
+struct DocumentNodeLookup {
+    const Document& document;
+
+    std::optional<Id> operator()(const RootRef&) const {
+        const Id root = document.root();
+        return root == no_id ? std::nullopt : std::optional<Id>{root};
+    }
+
+    std::optional<Id> operator()(const HandleRef& reference) const {
+        return document.has_node(reference.id)
+                   ? std::optional<Id>{reference.id}
+                   : std::nullopt;
+    }
+
+    std::optional<Id> operator()(const SvgIdRef& reference) const {
+        if (reference.name == "svg") {
+            const Id root = document.root();
+            if (root != no_id) return root;
+        }
+        return document.find(reference.name);
+    }
+};
+
+std::optional<Id> look_up(const Document& document, const NodeRef& reference) {
+    return std::visit(DocumentNodeLookup{document}, reference);
 }
 
 }  // namespace
@@ -157,25 +201,73 @@ template<> Outcome Planner::handle<ShowHistory>(const ShowHistory& intent) {
 }
 
 Outcome Planner::dispatch(const Intent& intent) {
-    return std::visit([this](const auto& value) { return handle(value); }, intent);
+    return std::visit(
+        Overload{
+            [this](const Create& value) { return change(value); },
+            [this](const Delete& value) { return change(value); },
+            [this](const Move& value) { return change(value); },
+            [this](const ScaleBy& value) { return change(value); },
+            [this](const Group& value) { return change(value); },
+            [this](const Ungroup& value) { return change(value); },
+            [this](const AddTo& value) { return change(value); },
+            [this](const Front& value) { return change(value); },
+            [this](const Back& value) { return change(value); },
+            [this](const Set& value) { return change(value); },
+            [this](const SetModelKind& value) { return change(value); },
+            [this](const SetCanvas& value) { return change(value); },
+            [this](const Undo& value) { return change(value); },
+            [this](const Redo& value) { return change(value); },
+            [this](const Checkout& value) { return change(value); },
+            [this](const Init& value) { return context(value); },
+            [this](const Read& value) { return context(value); },
+            [this](const Save& value) { return context(value); },
+            [this](const ListDirectory& value) { return context(value); },
+            [this](const ShowChildren& value) { return handle(value); },
+            [this](const Show& value) { return handle(value); },
+            [this](const HasChanged& value) { return handle(value); },
+            [this](const ShowHistory& value) { return handle(value); },
+        },
+        intent);
 }
 
 Outcome Planner::dispatch_staged(const Intent& intent) {
     return std::visit(
-        [this](const auto& value) -> Outcome {
-            using T = std::remove_cvref_t<decltype(value)>;
-            if constexpr (std::is_constructible_v<ChangeIntent, T>) {
-                return editor_.stage(ChangeIntent{value});
-            } else if constexpr (std::is_same_v<T, ShowChildren> ||
-                                 std::is_same_v<T, Show> ||
-                                 std::is_same_v<T, HasChanged> ||
-                                 std::is_same_v<T, ShowHistory>) {
-                return handle(value);
-            } else {
-                static_assert(std::is_constructible_v<FileIntent, T>);
+        Overload{
+            [this](const Create& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const Delete& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const Move& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const ScaleBy& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const Group& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const Ungroup& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const AddTo& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const Front& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const Back& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const Set& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const SetModelKind& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const SetCanvas& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const Undo& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const Redo& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const Checkout& value) { return editor_.stage(ChangeIntent{value}); },
+            [this](const ShowChildren& value) { return handle(value); },
+            [this](const Show& value) { return handle(value); },
+            [this](const HasChanged& value) { return handle(value); },
+            [this](const ShowHistory& value) { return handle(value); },
+            [](const Init&) {
                 return refused(Kind::Context, fault::PluginError{
                     "", "file operations cannot run inside a tree transaction"});
-            }
+            },
+            [](const Read&) {
+                return refused(Kind::Context, fault::PluginError{
+                    "", "file operations cannot run inside a tree transaction"});
+            },
+            [](const Save&) {
+                return refused(Kind::Context, fault::PluginError{
+                    "", "file operations cannot run inside a tree transaction"});
+            },
+            [](const ListDirectory&) {
+                return refused(Kind::Context, fault::PluginError{
+                    "", "file operations cannot run inside a tree transaction"});
+            },
         },
         intent);
 }

@@ -9,7 +9,21 @@ target_link_libraries(InterpreterApi
         SvgEditor::Protocol
         SvgEditor::Warnings)
 
-add_library(Interpreter src/Interpreter.cc)
+add_library(Interpreter
+    src/Commands.cc
+    src/InterpreterDispatch.cc
+    src/InterpreterRegistration.cc
+    src/InterpreterProjection.cc
+    src/InterpreterProjectionViews.cc
+    src/InterpreterProperties.cc
+    src/InterpreterResults.cc
+    src/InterpreterSessions.cc
+    src/InterpreterTyped.cc
+    src/OperationTranslation.cc
+    src/PresentationEvent.cc
+    src/PresentationEventText.cc
+    src/PresentationRefusal.cc
+    src/PresentationRefusalText.cc)
 add_library(SvgEditor::Interpreter ALIAS Interpreter)
 target_include_directories(Interpreter PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)

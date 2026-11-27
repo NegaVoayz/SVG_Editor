@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstddef>
-#include <deque>
 #include <functional>
 #include <optional>
 #include <string>
@@ -165,7 +164,7 @@ struct HistoryCursor {
     std::size_t depth = 0;
 };
 
-using HistoryEntries = std::deque<HistoryEntry>;
+using HistoryEntries = std::vector<HistoryEntry>;
 
 }  // namespace event
 

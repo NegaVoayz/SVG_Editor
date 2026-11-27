@@ -17,7 +17,7 @@ This document maps module ownership, extension boundaries, and dependency direct
 | `Ir/` | closed frontend operations, data, references, flows, results | Model values |
 | `Interpreter/` | commands, projection, target resolution, IR/Intent translation | Ir, Planner |
 | `Plugin/` | DLL discovery, ABI checks, command registry, guarded calls | Interpreter |
-| `Plugins/Basic/` | ordinary SVG descriptors, projectors, creates, type handlers | PluginApi |
+| `Plugins/Basic/` | ordinary SVG descriptors, creates, type handlers | PluginApi |
 | `Plugins/Star/` | global `modified-star` brief decorator | PluginApi |
 | `Plugins/Box/` | box data, command, and type handlers | PluginApi |
 | `Plugins/Match/` | match data, command, and type handlers | PluginApi |
@@ -33,6 +33,24 @@ The primary ownership rules are:
 - backend actions belong to Protocol;
 - only the interpreter translates between IR and Intent;
 - only Ui renders IR results into human-facing sentences.
+
+### Implementation layout
+
+The module boundaries are mirrored by focused translation units rather than pimpl or
+forwarding facades:
+
+- `Interpreter/src` separates command sessions, registration, projection, typed
+  translation, result conversion, and event/refusal presentation;
+- `Model/src` separates tree reads, edits, history/name synchronization, and value
+  parsing;
+- `Editor/src` separates create, the typed `Set` families, reads, and history sync;
+- `Ui/src/Session.*` owns the CLI composition root while rendering remains a separate
+  module;
+- Box and Match each separate command, projector, property handler, and plugin entry;
+- large integration tests use shared fixture headers plus scenario source files.
+
+Internal headers stay under the owning module's `src` directory when no external caller
+exists. Public headers contain only interfaces used across module boundaries.
 
 ## Three boundaries
 
@@ -186,7 +204,7 @@ using ReadIntent = std::variant<ShowChildren, Show, HasChanged>;
 
 using TreeIntent =
     std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo,
-                 Front, Back, Set, SetModelKind, CreateNode, SetField>;
+                 Front, Back, Set, SetModelKind>;
 ```
 
 The type handler cannot produce IR. It is the terminal interpreter extension for that
@@ -203,6 +221,10 @@ The two stream styles serve different needs:
 
 There is no `Translation::handled/unsupported`, `Flow::execute_core`, or fallback to
 `base_type`. A missing handler is final.
+
+The first failed Intent is retained by the flow. Later calls return the same failure
+without dispatching, so an ignored nested error still fails and rolls back the enclosing
+command.
 
 ## Backend dispatch
 
@@ -248,9 +270,12 @@ File and history operations are rejected inside a general tree flow.
 The interpreter builds a transient projection index from the current backend tree:
 
 1. A storage-independent raw projection creates one entity per SVG node.
-2. Data plugins may replace the projection for a registered anchor.
+2. A group's non-empty durable `data-kind` selects at most one registered projector.
+   The selector is globally unique across projected types. Unmarked and unknown markers
+   keep the standard projection.
 3. A projection may hide backend children owned by the virtual entity.
-4. Hidden descendants are excluded from projected views and target lookup. `tree`
+4. Hidden descendants are excluded from projected views and target lookup and are
+   marked during the same DFS that constructs the index. `tree`
    bypasses the virtual replacement and enumerates the raw stored SVG structure.
 
 Projectors use `ReadIntentFlow`, which exposes one-node `Show`, one-level
@@ -264,7 +289,9 @@ helper that emits raw-projection `Show`, `ShowChildren`, and `Brief` operations;
 is therefore outside the interpreter handlers, and both commands share one
 brief-generation path.
 
-The projection is rebuilt after queries and changes. Undo, redo, checkout, save/read,
+The projection index is cached until an interpreter-visible write, registration merge,
+history/file operation, or restart invalidates it. One cached index serves target
+resolution, views, properties, and Brief generation. Undo, redo, checkout, save/read,
 and restart do not preserve a separate virtual model.
 
 ## Plugin loading
@@ -279,14 +306,16 @@ svg_editor_register_briefs(BriefPluginSet&);
 ```
 
 At least one entry point must exist. The runtime stages all registrations from one
-module, validates them, and publishes only after every callback succeeds.
+module, validates `DataKind` ownership and every other registry key, and publishes only
+after every callback succeeds. A conflicting marker or late callback failure leaves the
+already loaded registry unchanged.
 
 Failure policy:
 
 - ABI mismatch or no registration entry point: reject module;
 - malformed callback, schema, type id, operation pair, or command: reject module;
-- duplicate command/type/type-operation registration: reject the attempted
-  registration;
+- duplicate command/type/projection-selector/type-operation registration: reject the
+  staged module;
 - reserved core command: reject the attempted registration;
 - callback exception: reject the whole module.
 
@@ -354,7 +383,7 @@ The target graph is acyclic. The `layering` test additionally checks:
 | change | where it belongs |
 | --- | --- |
 | new frontend property on a virtual type | descriptor schema, projector, and that type's `SetProperty` handler |
-| new plugin-defined type | namespaced type registration and projector |
+| new plugin-defined type | namespaced descriptor, group `data-kind` selector, and projector |
 | new plugin-owned command | `UserCommandHandler` registration; parse arguments in the callback |
 | new create form | WriteFn command that emits closed `CreateNode`/property IR |
 | new operation-specific type semantic | register `(TypeId, OperationKind)` and emit TreeIntent values |
