@@ -106,6 +106,13 @@ add_test(NAME interpreter_match COMMAND interpreter_match_test)
 add_test(NAME layering
     COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/CheckLayering.cmake)
 
+# The repository-wide function-size and cyclomatic-complexity gate. It parses the JSON
+# report as well as invoking omen's native gate so line counts cannot be omitted.
+add_test(NAME complexity
+    COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -P ${CMAKE_SOURCE_DIR}/cmake/CheckComplexity.cmake)
+set_tests_properties(complexity PROPERTIES LABELS "architecture")
+
 set(compile_failure_cases
     missing_catalog_slot
     missing_editor_binding
@@ -915,6 +922,45 @@ set_tests_properties(cli_dir_preserves_history PROPERTIES
     WORKING_DIRECTORY "${DIR_FIXTURE_DIR}"
     PASS_REGULAR_EXPRESSION
         "2  rect#r created \\(HEAD\\)\n1  baseline\nundo: rect#r created \\(HEAD 1\\)\nredo: rect#r created \\(HEAD 2\\)")
+
+# Configuration loading selects the same native modules by an ordered file instead of
+# relying on automatic directory discovery. The full batch is validated before any
+# command becomes available.
+set(CLI_PLUGIN_CONFIG_DIR "${CMAKE_CURRENT_BINARY_DIR}/cli-plugin-config")
+file(MAKE_DIRECTORY "${CLI_PLUGIN_CONFIG_DIR}")
+file(WRITE "${CLI_PLUGIN_CONFIG_DIR}/plugins.config.json"
+    "{\"plugins\":[{\"module\":\"../../Ui/plugins/basic\"},{\"module\":\"../../Ui/plugins/stats\"},{\"module\":\"../../Ui/plugins/directory\"},{\"module\":\"../../Ui/plugins/box\",\"enabled\":false}]}")
+file(WRITE "${CLI_PLUGIN_CONFIG_DIR}/rollback.config.json"
+    "{\"plugins\":[{\"module\":\"../../Ui/plugins/basic\"},{\"module\":\"../../Ui/plugins/missing\"}]}")
+file(WRITE "${CLI_PLUGIN_CONFIG_DIR}/invalid.config.json"
+    "{\"plugins\":[")
+
+add_test(NAME cli_config_plugins COMMAND $<TARGET_FILE:Cli>
+    --config "${CLI_PLUGIN_CONFIG_DIR}/plugins.config.json"
+    "init; create rect r 0 0 1 1; stats; dir")
+set_tests_properties(cli_config_plugins PROPERTIES
+    WORKING_DIRECTORY "${DIR_FIXTURE_DIR}"
+    PASS_REGULAR_EXPRESSION
+        "rect: 1  \\(total 1, containers 0\\);\\[DIR\\]  alpha")
+
+add_test(NAME cli_config_disabled COMMAND $<TARGET_FILE:Cli>
+    --config "${CLI_PLUGIN_CONFIG_DIR}/plugins.config.json"
+    "init; create box b 0 0 1 1 \"disabled\"")
+set_tests_properties(cli_config_disabled PROPERTIES PASS_REGULAR_EXPRESSION
+    "error: unknown shape type: box")
+
+add_test(NAME cli_config_rollback COMMAND $<TARGET_FILE:Cli>
+    --config "${CLI_PLUGIN_CONFIG_DIR}/rollback.config.json"
+    "init; create rect r 0 0 1 1")
+set_tests_properties(cli_config_rollback PROPERTIES
+    PASS_REGULAR_EXPRESSION
+        "error: plugin not found: ../Ui/plugins/missing;error: plugin config rejected;error: unknown shape type: rect")
+
+add_test(NAME cli_config_invalid COMMAND $<TARGET_FILE:Cli>
+    --config "${CLI_PLUGIN_CONFIG_DIR}/invalid.config.json" "help")
+set_tests_properties(cli_config_invalid PROPERTIES
+    PASS_REGULAR_EXPRESSION
+        "error: invalid plugin config: .*;error: expected")
 
 add_test(NAME cli_unknown_verb COMMAND $<TARGET_FILE:Cli> "frobnicate")
 set_tests_properties(cli_unknown_verb PROPERTIES WILL_FAIL TRUE)
