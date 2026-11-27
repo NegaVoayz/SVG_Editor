@@ -1,15 +1,20 @@
-#include <expected>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <generator>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "InterpreterApi.hh"
+#include "Brief.hh"
 #include "OperationValues.hh"
 #include "Plugin.hh"
 
@@ -20,143 +25,179 @@ using namespace svg_editor::interpreter;
 
 constexpr std::string_view plugin_id = "svg-editor.box";
 constexpr std::string_view box_type = "svg-editor.box";
-constexpr std::string_view create_phrase = "create box";
 
-struct BoxParts {
-    Id group = no_id;
-    Id rect = no_id;
-    Id label = no_id;
-    std::string id;
+struct StringHash {
+    using is_transparent = void;
+    [[nodiscard]] std::size_t operator()(std::string_view value) const noexcept {
+        return std::hash<std::string_view>{}(value);
+    }
 };
+
+using StringSet = std::unordered_set<std::string_view, StringHash, std::equal_to<>>;
 
 struct BoxCreate {
     std::string id;
-    LengthPercentage x, y, width, height;
+    LengthPercentage x;
+    LengthPercentage y;
+    LengthPercentage width;
+    LengthPercentage height;
     std::string label;
     std::optional<Color> fill;
-    operation::EntityRef parent;
+    ir::EntityRef parent = ir::EntityRef::root();
     bool parent_named = false;
 };
 
-std::optional<BoxParts> parts(BackendSession& session, Id group) {
-    const std::optional<Node> payload = session.node(group);
-    if (!payload || !std::holds_alternative<SVGNode>(*payload)) return std::nullopt;
-    const SVGNode& element = std::get<SVGNode>(*payload);
-    if (!std::holds_alternative<Container>(element.data)) return std::nullopt;
-    const Container& container = std::get<Container>(element.data);
-    if (!std::holds_alternative<Container::Group>(container.specific) ||
-        std::get<Container::Group>(container.specific).data_kind != "box") {
-        return std::nullopt;
-    }
-
-    const std::string& id = element.identity_attr.id;
-    const std::optional<Id> rect_candidate = session.find(id + "-rect");
-    const std::optional<Id> label_candidate = session.find(id + "-label");
-    const std::optional<Id> rect =
-        rect_candidate && session.parent(*rect_candidate) == group ? rect_candidate
-                                                                    : std::nullopt;
-    const std::optional<Id> label =
-        label_candidate && session.parent(*label_candidate) == group ? label_candidate
-                                                                      : std::nullopt;
-    return BoxParts{group, rect.value_or(no_id), label.value_or(no_id), id};
+std::optional<NodeView> shown(ReadIntentFlow& flow, std::string_view id) {
+    const Outcome outcome =
+        flow.execute(ReadIntent{Show{NodeRef{SvgIdRef{std::string{id}}}}});
+    if (!outcome.ok()) return std::nullopt;
+    const auto* node = std::get_if<NodeView>(&outcome.view());
+    return node == nullptr ? std::nullopt : std::optional<NodeView>{*node};
 }
 
-std::string text_content(BackendSession& session, Id node) {
-    std::string text;
-    for (const Id child : session.children(node)) {
-        const std::optional<Node> payload = session.node(child);
-        if (payload && std::holds_alternative<PlainText>(*payload)) {
-            text += std::get<PlainText>(*payload).content;
+const ElementShape* shape_of(const NodeView& node) {
+    const auto* shape = std::get_if<ElementShape>(&node.shape);
+    return shape;
+}
+
+std::string identity_of(const NodeView& node) {
+    const ElementShape* shape = shape_of(node);
+    return shape == nullptr ? std::string{} : shape->identity_attr.id;
+}
+
+bool child_of(const NodeView& node, std::string_view parent) {
+    if (!node.parent) return false;
+    return node.parent->shape.identity_attr.id == parent;
+}
+
+std::optional<std::string> group_kind(const NodeView& node) {
+    const ElementShape* shape = shape_of(node);
+    if (shape == nullptr) return std::nullopt;
+    const auto* container = std::get_if<ContainerShape>(&shape->data);
+    if (container == nullptr) return std::nullopt;
+    const auto* group = std::get_if<Container::Group>(&container->specific);
+    if (group == nullptr) return std::nullopt;
+    return group->data_kind;
+}
+
+std::string group_id(std::string_view anchor) { return std::string{anchor}; }
+std::string rect_id(std::string_view anchor) { return std::string{anchor} + "-rect"; }
+std::string label_id(std::string_view anchor) {
+    return std::string{anchor} + "-label";
+}
+
+void append_outline_properties(ir::Entity& entity, const NodeView& rect) {
+    const ElementShape* shape = shape_of(rect);
+    if (shape == nullptr) return;
+    const auto* geometry = std::get_if<Shape>(&shape->data);
+    if (geometry != nullptr) {
+        const auto* value = std::get_if<Shape::Rect>(&geometry->specific);
+        if (value != nullptr) {
+            entity.properties.push_back(ir::Property{"x", value->x});
+            entity.properties.push_back(ir::Property{"y", value->y});
+            entity.properties.push_back(ir::Property{"w", value->w});
+            entity.properties.push_back(ir::Property{"h", value->h});
         }
     }
-    return text;
+    if (shape->paint_attr.fill) {
+        entity.properties.push_back(
+            ir::Property{"fill", Paint{*shape->paint_attr.fill}});
+    }
 }
 
-std::optional<ProjectedEntity> project_box(Id node, BackendSession& session) {
-    const std::optional<BoxParts> box = parts(session, node);
-    if (!box) return std::nullopt;
-    const std::optional<Node> group_payload = session.node(box->group);
-    if (!group_payload || !std::holds_alternative<SVGNode>(*group_payload)) {
+void append_group_properties(ir::Entity& entity, const NodeView& group) {
+    const ElementShape* shape = shape_of(group);
+    if (shape == nullptr) return;
+    if (!shape->identity_attr.class_.empty()) {
+        entity.properties.push_back(
+            ir::Property{"class", shape->identity_attr.class_});
+    }
+    if (shape->paint_attr.opacity) {
+        entity.properties.push_back(
+            ir::Property{"opacity", static_cast<double>(*shape->paint_attr.opacity)});
+    }
+}
+
+std::optional<ProjectedEntity> project_box(ir::EntityRef anchor,
+                                           ReadIntentFlow& flow) {
+    if (anchor.is_root()) return std::nullopt;
+    const std::optional<NodeView> group = shown(flow, anchor.id);
+    if (!group || !group_kind(*group) || *group_kind(*group) != "box") {
         return std::nullopt;
     }
-    const SVGNode& group = std::get<SVGNode>(*group_payload);
+
     ir::Entity entity;
-    entity.id = box->id;
+    entity.id = identity_of(*group);
     entity.type = std::string{box_type};
     entity.display_name = "box";
-    entity.transform = session.transform(box->group);
+    entity.transform = group->transform;
 
-    std::vector<Id> hidden;
-    if (box->rect != no_id) hidden.push_back(box->rect);
-    if (box->label != no_id) hidden.push_back(box->label);
-
-    const std::optional<Node> rect_payload =
-        box->rect == no_id ? std::nullopt : session.node(box->rect);
-    if (rect_payload && std::holds_alternative<SVGNode>(*rect_payload)) {
-        const SVGNode& rect = std::get<SVGNode>(*rect_payload);
-        if (std::holds_alternative<Shape>(rect.data) &&
-            std::holds_alternative<Shape::Rect>(std::get<Shape>(rect.data).specific)) {
-            const Shape::Rect& geometry =
-                std::get<Shape::Rect>(std::get<Shape>(rect.data).specific);
-            entity.properties.push_back(ir::Property{"x", geometry.x});
-            entity.properties.push_back(ir::Property{"y", geometry.y});
-            entity.properties.push_back(ir::Property{"w", geometry.w});
-            entity.properties.push_back(ir::Property{"h", geometry.h});
-            if (rect.paint_attr.fill) {
-                entity.properties.push_back(ir::Property{"fill", *rect.paint_attr.fill});
-            }
-        }
+    std::vector<ir::EntityId> hidden;
+    if (const std::optional<NodeView> rect =
+            shown(flow, rect_id(entity.id));
+        rect && child_of(*rect, entity.id)) {
+        hidden.push_back(rect_id(entity.id));
+        append_outline_properties(entity, *rect);
     }
-    if (box->label != no_id) {
-        entity.properties.push_back(
-            ir::Property{"label", text_content(session, box->label)});
+    if (const std::optional<NodeView> label =
+            shown(flow, label_id(entity.id));
+        label && child_of(*label, entity.id)) {
+        hidden.push_back(label_id(entity.id));
+        entity.properties.push_back(ir::Property{"label", label->text});
     }
-    if (!group.identity_attr.class_.empty()) {
-        entity.properties.push_back(ir::Property{"class", group.identity_attr.class_});
-    }
-    if (group.paint_attr.opacity) {
-        entity.properties.push_back(
-            ir::Property{"opacity", static_cast<double>(*group.paint_attr.opacity)});
-    }
+    append_group_properties(entity, *group);
     return ProjectedEntity{std::move(entity), std::move(hidden)};
 }
 
-std::optional<BoxCreate> parse_box_args(std::span<const std::string> arguments,
-                                        std::string& error) {
-    std::size_t value_count = arguments.size();
-    operation::EntityRef parent = operation::EntityRef::root();
-    bool parent_named = false;
-    if (value_count >= 2 && arguments[value_count - 2] == "in") {
-        parent = operation::EntityRef::named(arguments.back());
-        if (parent.id == "/") parent = operation::EntityRef::root();
-        parent_named = true;
-        value_count -= 2;
+std::generator<std::string> brief_box(const ir::Entity& entity,
+                                     ReadIntentFlow&) {
+    co_yield ir::entity_details(entity);
+    co_yield "(box)";
+}
+
+std::generator<std::string> brief_box_anchor(const ir::Entity& entity,
+                                             ReadIntentFlow& flow) {
+    const std::optional<NodeView> group = shown(flow, entity.id);
+    if (group && group_kind(*group) && *group_kind(*group) == "box") {
+        co_yield "(box)";
     }
-    if (value_count < 6 || value_count > 7) {
-        error =
-            "create box takes '<id> <x> <y> <w> <h> \"label\" [fill] [in <gid>]'";
+}
+
+std::optional<BoxCreate> parse_arguments(std::span<const std::string> words,
+                                         std::string& error) {
+    std::size_t count = words.size();
+    ir::EntityRef parent = ir::EntityRef::root();
+    bool parent_named = false;
+    if (count >= 2 && words[count - 2] == "in") {
+        parent = words.back() == "/"
+                     ? ir::EntityRef::root()
+                     : ir::EntityRef::named(words.back());
+        parent_named = true;
+        count -= 2;
+    }
+    if (count < 6 || count > 7) {
+        error = "create box takes '<id> <x> <y> <w> <h> \"label\" [fill] "
+                "[in <gid>]'";
         return std::nullopt;
     }
-
-    const auto length = [&error](const std::string& word) -> std::optional<LengthPercentage> {
-        const std::optional<LengthPercentage> parsed = operation::parse_length(word);
-        if (!parsed) {
-            error = "cannot read '" + word + "' as a length";
-        }
+    const auto length = [&](std::string_view word)
+        -> std::optional<LengthPercentage> {
+        const std::optional<LengthPercentage> parsed = ir::parse_length(word);
+        if (!parsed) error = "cannot read '" + std::string{word} + "' as a length";
         return parsed;
     };
-    const std::optional<LengthPercentage> x = length(arguments[1]);
-    const std::optional<LengthPercentage> y = length(arguments[2]);
-    const std::optional<LengthPercentage> width = length(arguments[3]);
-    const std::optional<LengthPercentage> height = length(arguments[4]);
+    const std::optional<LengthPercentage> x = length(words[1]);
+    const std::optional<LengthPercentage> y = length(words[2]);
+    const std::optional<LengthPercentage> width = length(words[3]);
+    const std::optional<LengthPercentage> height = length(words[4]);
     if (!x || !y || !width || !height) return std::nullopt;
 
-    BoxCreate box{arguments[0], *x, *y, *width, *height, arguments[5], std::nullopt, parent,
-                  parent_named};
-    if (value_count == 7) {
-        const std::optional<Color> fill = operation::parse_color(arguments[6]);
+    BoxCreate box{words[0], *x, *y, *width, *height, words[5], std::nullopt,
+                  parent, parent_named};
+    if (count == 7) {
+        std::optional<Color> fill = ir::parse_color(words[6]);
         if (!fill) {
-            error = "cannot read '" + arguments[6] + "' as a fill";
+            error = "cannot read '" + words[6] + "' as a fill";
             return std::nullopt;
         }
         box.fill = *fill;
@@ -164,191 +205,266 @@ std::optional<BoxCreate> parse_box_args(std::span<const std::string> arguments,
     return box;
 }
 
-std::expected<operation::ExtensionOperation, ir::Failure> parse_create_box(
-    ParsedOperationView parsed) {
-    std::string error;
-    if (!parse_box_args(parsed.arguments, error)) {
-        return std::unexpected(ir::Failure{std::string{plugin_id}, "parse", error});
-    }
-    return operation::ExtensionOperation{
-        std::string{box_type}, std::string{create_phrase},
-        std::vector<std::string>{parsed.arguments.begin(), parsed.arguments.end()}};
+std::span<const std::string> command_arguments(
+    ParsedCommandView command) {
+    const std::span<const std::string> arguments = command.arguments();
+    return arguments.empty() ? arguments : arguments.subspan(1);
 }
 
-PluginResult create_box(const operation::ExtensionOperation& extension,
-                        BackendSession&) {
+ir::Result success(std::string summary) {
+    ir::Report report;
+    report.kind = ir::ResultKind::Change;
+    report.operation = "box";
+    report.summary = std::move(summary);
+    return ir::Result{report.kind, std::move(report)};
+}
+
+ir::Result failure(std::string code, std::string message) {
+    return ir::Result{ir::ResultKind::Change,
+                      ir::Failure{std::string{plugin_id}, std::move(code),
+                                  std::move(message)}};
+}
+
+std::optional<ir::Result> run(ir::Flow& flow, ir::Operation operation) {
+    ir::Result result = flow.execute(std::move(operation));
+    if (!result.ok()) return result;
+    return std::nullopt;
+}
+
+CommandResult create_box(ParsedCommandView command, ir::Flow& flow) {
     std::string error;
-    const std::optional<BoxCreate> box = parse_box_args(extension.arguments, error);
-    if (!box) {
-        return PluginResult::refused(ir::Failure{std::string{plugin_id}, "parse", error});
-    }
-    std::vector<TreeChangeIntent> edits{
-        Create{CreateGroup{box->id, box->parent.is_root() ? NodeRef{RootRef{}}
-                                                        : NodeRef{SvgIdRef{box->parent.id}},
-                          box->parent_named}},
-        SetModelKind{SvgIdRef{box->id}, "box"},
-        Create{CreateRect{box->id + "-rect", box->x, box->y, box->width, box->height,
-                          box->fill, SvgIdRef{box->id}, true}},
-        Create{CreateText{box->id + "-label", box->x, box->y, box->label,
-                          SvgIdRef{box->id}, true}},
+    const std::optional<BoxCreate> box =
+        parse_arguments(command_arguments(command), error);
+    if (!box) return failure("parse", error);
+
+    const std::vector<ir::Operation> operations{
+        ir::CreateNode{box->id, "svg:g", box->parent, box->parent_named},
+        ir::WriteProperty{{box->id, "data-kind"}, std::string{"box"}},
+        ir::CreateNode{rect_id(box->id), "svg:rect",
+                       ir::EntityRef::named(box->id), true},
+        ir::WriteProperty{{rect_id(box->id), "x"}, box->x},
+        ir::WriteProperty{{rect_id(box->id), "y"}, box->y},
+        ir::WriteProperty{{rect_id(box->id), "w"}, box->width},
+        ir::WriteProperty{{rect_id(box->id), "h"}, box->height},
+        ir::CreateNode{label_id(box->id), "svg:text",
+                       ir::EntityRef::named(box->id), true},
+        ir::WriteProperty{{label_id(box->id), "x"}, box->x},
+        ir::WriteProperty{{label_id(box->id), "y"}, box->y},
+        ir::WriteProperty{{label_id(box->id), "content"}, box->label},
     };
-    return PluginResult::translated(std::move(edits), "box#" + box->id + " created");
+    for (const ir::Operation& operation : operations) {
+        if (std::optional<ir::Result> failed = run(flow, operation)) {
+            return std::move(*failed);
+        }
+    }
+    if (box->fill) {
+        if (std::optional<ir::Result> failed = run(
+                flow, ir::WriteProperty{{rect_id(box->id), "fill"},
+                                        Paint{*box->fill}})) {
+            return std::move(*failed);
+        }
+    }
+    return success("box#" + box->id + " created");
 }
 
-std::string property_summary(const operation::SetProperty& property) {
+std::optional<TreeIntent> structural_intent(const ir::Operation& operation) {
+    return std::visit(
+        [](const auto& value) -> std::optional<TreeIntent> {
+            using T = std::remove_cvref_t<decltype(value)>;
+            const auto ref = [](const ir::EntityRef& entity) {
+                return entity.is_root() ? NodeRef{RootRef{}}
+                                        : NodeRef{SvgIdRef{entity.id}};
+            };
+            if constexpr (std::is_same_v<T, ir::Move>) {
+                return TreeIntent{Move{ref(value.node), value.dx, value.dy}};
+            } else if constexpr (std::is_same_v<T, ir::ScaleBy>) {
+                return TreeIntent{ScaleBy{ref(value.node), value.factor}};
+            } else if constexpr (std::is_same_v<T, ir::Delete>) {
+                return TreeIntent{Delete{ref(value.node)}};
+            } else if constexpr (std::is_same_v<T, ir::Front>) {
+                return TreeIntent{Front{ref(value.node)}};
+            } else if constexpr (std::is_same_v<T, ir::Back>) {
+                return TreeIntent{Back{ref(value.node)}};
+            } else if constexpr (std::is_same_v<T, ir::AddTo>) {
+                return TreeIntent{AddTo{ref(value.parent), ref(value.node)}};
+            } else {
+                return std::nullopt;
+            }
+        },
+        operation);
+}
+
+std::string operation_summary(const ir::Operation& operation,
+                              std::string_view id) {
+    if (const auto* move = std::get_if<ir::Move>(&operation)) {
+        return "box#" + std::string{id} + " moved by (" + to_text(move->dx) +
+               ", " + to_text(move->dy) + ")";
+    }
+    if (const auto* scale = std::get_if<ir::ScaleBy>(&operation)) {
+        return "box#" + std::string{id} + " scaled by " +
+               number_text(scale->factor);
+    }
+    if (std::holds_alternative<ir::Delete>(operation)) {
+        return "box#" + std::string{id} + " deleted";
+    }
+    if (std::holds_alternative<ir::Front>(operation)) {
+        return "box#" + std::string{id} + " moved to the front";
+    }
+    if (std::holds_alternative<ir::Back>(operation)) {
+        return "box#" + std::string{id} + " moved to the back";
+    }
+    if (const auto* add = std::get_if<ir::AddTo>(&operation)) {
+        return add->node.id + " added to box#" + std::string{id};
+    }
+    return "box#" + std::string{id} + " changed";
+}
+
+ir::Result structural(ir::OperationKind kind, const ir::Operation& operation,
+                      const TargetContext& target, IntentFlow& intents) {
+    if (kind == ir::OperationKind::Ungroup ||
+        kind == ir::OperationKind::Group) {
+        return failure("unsupported-operation",
+                       "cannot ungroup interpreted box");
+    }
+    const std::optional<TreeIntent> intent = structural_intent(operation);
+    if (!intent) {
+        return failure("unsupported-operation",
+                       "box does not support this operation");
+    }
+    const Outcome outcome = intents.execute(*intent);
+    if (!outcome.ok()) {
+        return failure("intent-refused", "the backend refused the operation");
+    }
+    return success(operation_summary(
+        operation, target.entity ? target.entity->id : target.type));
+}
+
+std::optional<ir::Value> length_value(std::string_view text) {
+    const std::optional<LengthPercentage> value = ir::parse_length(text);
+    return value ? std::optional<ir::Value>{*value} : std::nullopt;
+}
+
+std::optional<ir::Value> text_value(std::string_view text) {
+    return ir::Value{std::string{text}};
+}
+
+std::optional<ir::Value> paint_value(std::string_view text) {
+    const std::optional<Color> value = ir::parse_color(text);
+    return value ? std::optional<ir::Value>{Paint{*value}} : std::nullopt;
+}
+
+std::optional<ir::Value> number_value(std::string_view text) {
+    const std::optional<float> value = ir::parse_number(text);
+    return value ? std::optional<ir::Value>{static_cast<double>(*value)}
+                 : std::nullopt;
+}
+
+std::optional<ir::Value> transform_value(std::string_view text) {
+    if (text == "none") return ir::Value{Transform{}};
+    const std::optional<Transform> value = ir::parse_transform(text);
+    return value ? std::optional<ir::Value>{*value} : std::nullopt;
+}
+
+bool write_field(IntentFlow& intents, std::string_view node,
+                 std::string_view name, ir::Value value) {
+    return intents
+        .execute(TreeIntent{SetField{
+            NodeRef{SvgIdRef{std::string{node}}}, std::string{name},
+            std::move(value)}})
+        .ok();
+}
+
+ir::Result invalid_property(const ir::SetProperty& property,
+                            std::string_view expected) {
+    return failure("invalid-property",
+                   "cannot read '" + property.value + "' as " + property.name +
+                       ": " + std::string{expected});
+}
+
+ir::Result set_geometry(const ir::SetProperty& property,
+                        std::string_view id, IntentFlow& intents) {
+    const std::optional<ir::Value> value = length_value(property.value);
+    if (!value) return invalid_property(property, "a length");
+    const std::string_view canonical =
+        property.name == "width" ? "w"
+        : property.name == "height" ? "h"
+                                     : property.name;
+    if (!write_field(intents, rect_id(id), canonical, *value)) {
+        return failure("intent-refused", "the backend refused the property");
+    }
+    return success("box#" + std::string{id} + " updated: " + property.name +
+                   "=" + property.value);
+}
+
+ir::Result set_text(const ir::SetProperty& property, std::string_view id,
+                    IntentFlow& intents) {
+    if (!shown(intents, label_id(id))) {
+        return failure("missing-label",
+                       "box#" + std::string{id} + " has no label child");
+    }
+    if (!write_field(intents, label_id(id), "content", *text_value(property.value))) {
+        return failure("intent-refused", "the backend refused the property");
+    }
+    return success("box#" + std::string{id} + " updated: text=\"" +
+                   property.value + "\"");
+}
+
+ir::Result set_fill(const ir::SetProperty& property, std::string_view id,
+                    IntentFlow& intents) {
+    const std::optional<ir::Value> value = paint_value(property.value);
+    if (!value) return invalid_property(property, "a paint");
+    if (!write_field(intents, group_id(id), "fill", *value) ||
+        !write_field(intents, rect_id(id), "fill", *value)) {
+        return failure("intent-refused", "the backend refused the property");
+    }
+    return success("box#" + std::string{id} + " updated: fill=" +
+                   property.value);
+}
+
+ir::Result set_group_field(const ir::SetProperty& property,
+                           std::string_view id, IntentFlow& intents) {
+    std::optional<ir::Value> value;
+    if (property.name == "opacity") value = number_value(property.value);
+    else if (property.name == "transform") value = transform_value(property.value);
+    else if (property.name == "stroke") value = paint_value(property.value);
+    else if (property.name == "stroke-width") value = length_value(property.value);
+    else value = text_value(property.value);
+    if (!value || !write_field(intents, group_id(id), property.name, *value)) {
+        return failure("intent-refused", "the backend refused the property");
+    }
+    return success("box#" + std::string{id} + " updated: " + property.name +
+                   "=" + property.value);
+}
+
+ir::Result set_property(const TargetContext& target,
+                        const ir::SetProperty& property, IntentFlow& intents) {
+    if (!target.entity) return failure("missing-box", "no such shape");
+    const std::string& id = target.entity->id;
+    if (property.name == "x" || property.name == "y" ||
+        property.name == "w" || property.name == "width" ||
+        property.name == "h" || property.name == "height") {
+        return set_geometry(property, id, intents);
+    }
     if (property.name == "text" || property.name == "content" ||
         property.name == "label") {
-        return "text=\"" + property.value + "\"";
+        return set_text(property, id, intents);
     }
-    const bool needs_quotes = property.value.empty() ||
-                              property.value.find_first_of(" \t\r\n\"\\") !=
-                                  std::string::npos;
-    return property.name + "=" +
-           (needs_quotes ? "\"" + property.value + "\"" : property.value);
+    if (property.name == "fill") return set_fill(property, id, intents);
+    static const StringSet fields{"class", "opacity", "transform", "stroke",
+                                  "stroke-width"};
+    if (fields.contains(property.name)) {
+        return set_group_field(property, id, intents);
+    }
+    return failure("unsupported-property",
+                   "box#" + id + " has no attribute " + property.name);
 }
 
-PluginResult set_box_property(const operation::SetProperty& property,
-                              BackendSession& session, Id group) {
-    const std::optional<BoxParts> box = parts(session, group);
-    if (!box) return PluginResult::pass();
-
-    const NodeRef group_ref = SvgIdRef{box->id};
-    const NodeRef rect_ref = SvgIdRef{box->id + "-rect"};
-    const NodeRef label_ref = SvgIdRef{box->id + "-label"};
-    const auto refused = [&](std::string code, std::string message) {
-        return PluginResult::refused(
-            ir::Failure{std::string{plugin_id}, std::move(code), std::move(message)});
-    };
-    const auto invalid = [&](std::string_view expected) {
-        return refused("invalid-property",
-                       "cannot read '" + property.value + "' as " + property.name +
-                           ": " + std::string{expected});
-    };
-
-    std::vector<TreeChangeIntent> edits;
-    if (property.name == "x" || property.name == "y" || property.name == "w" ||
-        property.name == "width" || property.name == "h" ||
-        property.name == "height") {
-        if (box->rect == no_id) {
-            return refused("missing-outline", "box#" + box->id + " has no outline child");
-        }
-        const std::optional<LengthPercentage> value =
-            operation::parse_length(property.value);
-        if (!value) return invalid("a length");
-        if (property.name == "x") {
-            edits.push_back(Set{SetX{rect_ref, *value}});
-        } else if (property.name == "y") {
-            edits.push_back(Set{SetY{rect_ref, *value}});
-        } else if (property.name == "w" || property.name == "width") {
-            edits.push_back(Set{SetW{rect_ref, *value}});
-        } else {
-            edits.push_back(Set{SetH{rect_ref, *value}});
-        }
-    } else if (property.name == "text" || property.name == "content" ||
-               property.name == "label") {
-        if (box->label == no_id) {
-            return refused("missing-label", "box#" + box->id + " has no label child");
-        }
-        edits.push_back(Set{SetContent{label_ref, property.value}});
-    } else if (property.name == "fill") {
-        if (box->rect == no_id) {
-            return refused("missing-outline", "box#" + box->id + " has no outline child");
-        }
-        const std::optional<Color> color = operation::parse_color(property.value);
-        if (!color) return invalid("a paint");
-        edits.push_back(Set{SetFill{group_ref, Paint{*color}}});
-        edits.push_back(Set{SetFill{rect_ref, Paint{*color}}});
-    } else if (property.name == "transform") {
-        if (property.value == "none") {
-            edits.push_back(Set{SetTransform{group_ref, Transform{}}});
-        } else {
-            const std::optional<Transform> value =
-                operation::parse_transform(property.value);
-            if (!value) return invalid("an SVG transform list or none");
-            edits.push_back(Set{SetTransform{group_ref, *value}});
-        }
-    } else if (property.name == "opacity") {
-        const std::optional<float> value = operation::parse_number(property.value);
-        if (!value) return invalid("a finite number");
-        edits.push_back(Set{SetOpacity{group_ref, *value}});
-    } else if (property.name == "class") {
-        edits.push_back(Set{SetClass{group_ref, property.value}});
-    } else if (property.name == "stroke") {
-        const std::optional<Color> color = operation::parse_color(property.value);
-        if (!color) return invalid("a paint");
-        edits.push_back(Set{SetStroke{group_ref, Paint{*color}}});
-    } else if (property.name == "stroke-width") {
-        const std::optional<LengthPercentage> value =
-            operation::parse_length(property.value);
-        if (!value) return invalid("a length");
-        edits.push_back(Set{SetStrokeWidth{group_ref, *value}});
-    } else {
-        return refused("unsupported-property",
-                       "box#" + box->id + " has no attribute " + property.name);
+ir::Result operate(ir::OperationKind kind, const ir::Operation& operation,
+                   const TargetContext& target, IntentFlow& intents) {
+    if (const auto* property = std::get_if<ir::SetProperty>(&operation)) {
+        return set_property(target, *property, intents);
     }
-    return PluginResult::translated(
-        std::move(edits),
-        "box#" + box->id + " updated: " + property_summary(property));
-}
-
-PluginResult intercept(const Intent& intent, BackendSession& session, Id anchor) {
-    const std::optional<BoxParts> box = parts(session, anchor);
-    if (!box) return PluginResult::pass();
-    auto translated = [](TreeChangeIntent edit, std::string summary) {
-        return PluginResult::translated({std::move(edit)}, std::move(summary));
-    };
-
-    if (std::holds_alternative<Move>(intent)) {
-        const Move& move = std::get<Move>(intent);
-        return translated(
-            move, "box#" + box->id + " moved by (" + to_text(move.dx) + ", " +
-                      to_text(move.dy) + ")");
-    }
-    if (std::holds_alternative<ScaleBy>(intent)) {
-        const ScaleBy& scale = std::get<ScaleBy>(intent);
-        return translated(scale, "box#" + box->id + " scaled by " +
-                                     number_text(scale.factor));
-    }
-    if (std::holds_alternative<Delete>(intent)) {
-        return translated(std::get<Delete>(intent), "box#" + box->id + " deleted");
-    }
-    if (std::holds_alternative<Front>(intent)) {
-        return translated(std::get<Front>(intent),
-                          "box#" + box->id + " moved to the front");
-    }
-    if (std::holds_alternative<Back>(intent)) {
-        return translated(std::get<Back>(intent), "box#" + box->id + " moved to the back");
-    }
-    if (std::holds_alternative<AddTo>(intent)) {
-        const AddTo& add = std::get<AddTo>(intent);
-        const bool moving_box = std::holds_alternative<SvgIdRef>(add.node) &&
-                                std::get<SvgIdRef>(add.node).name == box->id;
-        if (moving_box) {
-            return translated(add, "box#" + box->id + " moved to the end of its parent");
-        }
-        std::string child = "node";
-        if (std::holds_alternative<SvgIdRef>(add.node)) {
-            child = std::get<SvgIdRef>(add.node).name;
-        }
-        return translated(add, child + " added to box#" + box->id);
-    }
-    if (std::holds_alternative<Create>(intent)) {
-        const Create& create = std::get<Create>(intent);
-        const std::string child =
-            std::visit([](const auto& value) { return value.id; }, create);
-        return translated(create, child + " created in box#" + box->id);
-    }
-    if (std::holds_alternative<Group>(intent)) {
-        const Group& group = std::get<Group>(intent);
-        return translated(group, "box#" + box->id + " added to group " + group.id);
-    }
-    if (std::holds_alternative<Ungroup>(intent)) {
-        return PluginResult::refused(ir::Failure{
-            std::string{plugin_id}, "unsupported-operation",
-            "cannot ungroup interpreted box"});
-    }
-    // History, file, canvas, zoom and ordinary views pass through.
-    return PluginResult::pass();
+    return structural(kind, operation, target, intents);
 }
 
 }  // namespace
@@ -357,11 +473,19 @@ SVG_EDITOR_PLUGIN_EXPORT std::uint32_t svg_editor_plugin_abi_version() {
     return svg_editor::plugin::abi_version;
 }
 
+SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_commands(
+    svg_editor::plugin::CommandSet& commands) {
+    if (!commands.add("create box",
+                      "create a box backed by a group, rect and text",
+                      &create_box)) {
+        throw std::runtime_error("could not register create box");
+    }
+}
+
 SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_data(
     svg_editor::interpreter::DataPluginSet& data) {
     ir::TypeDescriptor descriptor{
-        std::string{box_type},
-        "box",
+        std::string{box_type}, "svg:g", "box",
         {
             {"x", ir::ValueKind::Length},
             {"y", ir::ValueKind::Length},
@@ -375,25 +499,44 @@ SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_data(
             {"class", ir::ValueKind::Text},
             {"opacity", ir::ValueKind::Number},
             {"transform", ir::ValueKind::Transform},
+            {"stroke", ir::ValueKind::Paint},
+            {"stroke-width", ir::ValueKind::Length},
         },
     };
-    if (!data.add(DataRegistration{std::string{plugin_id}, std::move(descriptor), &project_box})) {
+    if (!data.add(DataRegistration{std::string{plugin_id},
+                                   std::move(descriptor), &project_box})) {
         throw std::runtime_error("could not register the box type");
     }
 }
 
 SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_operations(
     svg_editor::interpreter::OperationPluginSet& operations) {
-    OperationRegistration registration{
-        std::string{plugin_id},
-        std::string{box_type},
-        ExtensionDeclaration{std::string{create_phrase},
-                             "create a box backed by a group, rect and text",
-                             &parse_create_box, &create_box},
-        &intercept,
-        &set_box_property,
+    std::vector<TypeOperationRegistration> handlers{
+        {ir::OperationKind::Move, &operate},
+        {ir::OperationKind::Scale, &operate},
+        {ir::OperationKind::Delete, &operate},
+        {ir::OperationKind::Group, &operate},
+        {ir::OperationKind::Ungroup, &operate},
+        {ir::OperationKind::AddTo, &operate},
+        {ir::OperationKind::Front, &operate},
+        {ir::OperationKind::Back, &operate},
+        {ir::OperationKind::SetProperty, &operate},
     };
-    if (!operations.add(std::move(registration))) {
+    if (!operations.add(OperationRegistration{
+            std::string{plugin_id}, std::string{box_type},
+            std::move(handlers)})) {
         throw std::runtime_error("could not register box operations");
+    }
+}
+
+SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_briefs(
+    BriefPluginSet& briefs) {
+    if (!briefs.add(BriefRegistration{
+            std::string{plugin_id}, std::string{box_type}, &brief_box})) {
+        throw std::runtime_error("could not register box brief");
+    }
+    if (!briefs.add(BriefRegistration{
+            std::string{plugin_id}, std::string{"svg:g"}, &brief_box_anchor})) {
+        throw std::runtime_error("could not register box anchor brief");
     }
 }

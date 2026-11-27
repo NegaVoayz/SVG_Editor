@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -31,6 +32,10 @@ using interpreter::Result;
 
 int failures = 0;
 
+std::vector<Id> child_ids(const Document& document, Id parent) {
+    return document.children(parent) | std::ranges::to<std::vector<Id>>();
+}
+
 void check(bool condition, const char* expression, int line) {
     if (condition) return;
     std::printf("FAIL line %d: %s\n", line, expression);
@@ -39,12 +44,32 @@ void check(bool condition, const char* expression, int line) {
 
 template<typename Operation>
 Result dispatch(Interpreter& interpreter, Operation operation) {
-    return interpreter.dispatch(operation::Operation{std::move(operation)});
+    return interpreter.dispatch(ir::Operation{std::move(operation)});
+}
+
+Result create_box(plugin::PluginRuntime& plugins,
+                  std::vector<std::string> words) {
+    const interpreter::CommandResult result =
+        plugins.invoke(interpreter::ParsedCommandView{words});
+    if (const auto* output =
+            std::get_if<interpreter::CommandOutput>(&result)) {
+        static_cast<void>(output);
+        return Result{ir::ResultKind::Change,
+                      ir::Failure{"test", "output", "unexpected output"}};
+    }
+    return std::get<Result>(result);
 }
 
 const ir::Entity* row(const ir::TreeView& tree, std::string_view id) {
     for (const ir::TreeRow& item : tree.rows) {
         if (item.entity.id == id) return &item.entity;
+    }
+    return nullptr;
+}
+
+const ir::TreeRow* tree_row(const ir::TreeView& tree, std::string_view id) {
+    for (const ir::TreeRow& item : tree.rows) {
+        if (item.entity.id == id) return &item;
     }
     return nullptr;
 }
@@ -124,22 +149,28 @@ int main() {
     plugin::PluginRuntime plugins{interpreter, std::span<const std::string_view>{}};
     plugins.load(SVG_EDITOR_BOX_PLUGIN_DIR);
     CHECK(interpreter.has_type("svg-editor.box"));
-    CHECK(interpreter.has_operation_phrase("create box"));
+    CHECK(plugins.has_command("create box"));
 
-    CHECK(dispatch(interpreter, operation::Init{}).ok());
+    CHECK(dispatch(interpreter, ir::Init{}).ok());
     const std::vector<std::string> create_words{
         "create", "box", "status", "10", "20", "120", "40", "Ready", "#00ff00"};
-    const auto parsed = interpreter.parse_operation(create_words);
-    CHECK(parsed.has_value() && parsed->has_value());
-    if (!parsed.has_value() || !parsed->has_value()) return 1;
-
     const std::size_t before = document.position();
-    CHECK(interpreter.dispatch(**parsed).ok());
+    CHECK(create_box(plugins, create_words).ok());
     CHECK(document.position() == before + 1);
     CHECK(document.element_count() == 3);
     CHECK(document.find("status").has_value());
     CHECK(document.find("status-rect").has_value());
     CHECK(document.find("status-label").has_value());
+    const Result fresh_status =
+        dispatch(interpreter, ir::HasChanged{ir::EntityRef::named("status")});
+    CHECK(fresh_status.ok());
+    const auto* fresh_status_view =
+        std::get_if<ir::View>(&fresh_status.result);
+    if (const auto* change = fresh_status_view == nullptr
+                                  ? nullptr
+                                  : std::get_if<ir::ChangeView>(fresh_status_view)) {
+        CHECK(!change->changed);
+    }
     const std::optional<SVGNode> backend_group = raw_node(document, "status");
     CHECK(backend_group.has_value());
     if (backend_group.has_value()) {
@@ -154,59 +185,103 @@ int main() {
     }
 
     const ir::TreeView tree = interpreter.tree();
-    CHECK(tree.rows.size() == 2);
+    CHECK(tree.rows.size() == 4);
     const ir::Entity* box = row(tree, "status");
     CHECK(box != nullptr);
     if (box != nullptr) {
-        CHECK(box->type == "svg-editor.box");
-        CHECK(box->display_name == "box");
-        CHECK(property(*box, "x") != nullptr);
-        CHECK(property(*box, "w") != nullptr);
-        CHECK(property(*box, "label") != nullptr);
-        CHECK(property(*box, "fill") != nullptr);
+        CHECK(box->type == "svg:g");
+        CHECK(box->display_name == "g");
     }
-    CHECK(row(tree, "status-rect") == nullptr);
-    CHECK(row(tree, "status-label") == nullptr);
+    const ir::TreeRow* box_row = tree_row(tree, "status");
+    CHECK(box_row != nullptr);
+    if (box_row != nullptr) {
+        CHECK(box_row->brief.find("data-kind") == std::string::npos);
+        CHECK(box_row->brief.ends_with(" (box)"));
+    }
+    CHECK(row(tree, "status-rect") != nullptr);
+    CHECK(row(tree, "status-label") != nullptr);
 
-    const Result hidden = dispatch(interpreter, operation::Show{"status-rect"});
+    const std::optional<ir::Entity> virtual_box =
+        interpreter.entity("status");
+    CHECK(virtual_box.has_value());
+    if (virtual_box) {
+        CHECK(virtual_box->type == "svg-editor.box");
+        CHECK(virtual_box->display_name == "box");
+        CHECK(property(*virtual_box, "x") != nullptr);
+        CHECK(property(*virtual_box, "w") != nullptr);
+        CHECK(property(*virtual_box, "label") != nullptr);
+        CHECK(property(*virtual_box, "fill") != nullptr);
+    }
+
+    const Result hidden = dispatch(interpreter, ir::Show{"status-rect"});
     CHECK(!hidden.ok());
     const auto* hidden_failure = std::get_if<ir::Failure>(&hidden.result);
     CHECK(hidden_failure != nullptr);
     if (hidden_failure != nullptr) CHECK(hidden_failure->code == "missing-entity");
+    CHECK(!dispatch(interpreter,
+                    ir::ReadProperty{ir::PropertyRef{"status-rect", "x"}})
+               .ok());
+    CHECK(!dispatch(interpreter,
+                    ir::WriteProperty{ir::PropertyRef{"status-rect", "x"},
+                                      user_length(1.0F)})
+               .ok());
 
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::EntityRef::named("status"), "x", "55"})
+                   ir::SetProperty{ir::EntityRef::named("status"), "x", "55"})
               .ok());
     const std::optional<Shape::Rect> moved_rect = raw_rect(document, "status-rect");
     CHECK(moved_rect.has_value());
     if (moved_rect.has_value()) CHECK(length_value(moved_rect->x) == 55.0F);
+    // The IR check is a passthrough to the visible anchor row. A box's geometry lives
+    // on a hidden rect, so changing it does not implicitly become a box-level change.
+    const Result hidden_geometry_change =
+        dispatch(interpreter, ir::HasChanged{ir::EntityRef::named("status")});
+    CHECK(hidden_geometry_change.ok());
+    const auto* hidden_geometry_view =
+        std::get_if<ir::View>(&hidden_geometry_change.result);
+    if (const auto* change = hidden_geometry_view == nullptr
+                                  ? nullptr
+                                  : std::get_if<ir::ChangeView>(hidden_geometry_view)) {
+        CHECK(!change->changed);
+    }
 
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::EntityRef::named("status"), "content",
+                   ir::SetProperty{ir::EntityRef::named("status"), "content",
                                           "Changed"})
               .ok());
-    const ir::TreeView changed = interpreter.tree();
-    const ir::Entity* changed_box = row(changed, "status");
-    CHECK(changed_box != nullptr);
-    if (changed_box != nullptr) {
+    const std::optional<ir::Entity> changed_box =
+        interpreter.entity("status");
+    CHECK(changed_box.has_value());
+    if (changed_box) {
         const ir::Property* label = property(*changed_box, "label");
         CHECK(label != nullptr);
         if (label != nullptr) {
             CHECK(std::get<std::string>(label->value) == "Changed");
         }
     }
+    CHECK(dispatch(interpreter,
+                   ir::SetProperty{ir::EntityRef::named("status"), "class",
+                                   "starred"})
+              .ok());
+    const ir::TreeRow* starred_box = tree_row(interpreter.tree(), "status");
+    CHECK(starred_box != nullptr);
+    if (starred_box != nullptr) {
+        CHECK(starred_box->brief.find("(box)") != std::string::npos);
+        CHECK(starred_box->brief.ends_with(" *"));
+    }
+    CHECK(dispatch(interpreter, ir::Undo{}).ok());
     CHECK(raw_text(document, "status-label") == "Changed");
 
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::EntityRef::named("status"), "width",
+                   ir::SetProperty{ir::EntityRef::named("status"), "width",
                                           "140"})
               .ok());
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::EntityRef::named("status"), "height",
+                   ir::SetProperty{ir::EntityRef::named("status"), "height",
                                           "70"})
               .ok());
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::EntityRef::named("status"), "label",
+                   ir::SetProperty{ir::EntityRef::named("status"), "label",
                                           "Renamed"})
               .ok());
     const std::optional<Shape::Rect> resized_rect = raw_rect(document, "status-rect");
@@ -218,19 +293,41 @@ int main() {
     CHECK(raw_text(document, "status-label") == "Renamed");
 
     const Result moved = dispatch(
-        interpreter, operation::Move{operation::EntityRef::named("status"), user_length(3.0F),
+        interpreter, ir::Move{ir::EntityRef::named("status"), user_length(3.0F),
                                      user_length(4.0F)});
     CHECK(moved.ok());
     CHECK(report_summary(moved).find("box#status moved by") != std::string::npos);
+    const Result changed_status =
+        dispatch(interpreter, ir::HasChanged{ir::EntityRef::named("status")});
+    CHECK(changed_status.ok());
+    const auto* changed_status_view =
+        std::get_if<ir::View>(&changed_status.result);
+    if (const auto* change = changed_status_view == nullptr
+                                  ? nullptr
+                                  : std::get_if<ir::ChangeView>(changed_status_view)) {
+        // Box's structural handler moves its hidden members. The pass-through check
+        // follows that same anchor row and does not infer a virtual-type remap.
+        CHECK(!change->changed);
+    }
     const Result scaled =
-        dispatch(interpreter, operation::ScaleBy{operation::EntityRef::named("status"), 2.0F});
+        dispatch(interpreter, ir::ScaleBy{ir::EntityRef::named("status"), 2.0F});
     CHECK(scaled.ok());
     CHECK(report_summary(scaled).find("box#status scaled by 2") != std::string::npos);
 
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::EntityRef::named("status"), "fill",
+                   ir::SetProperty{ir::EntityRef::named("status"), "fill",
                                           "#0000ff"})
               .ok());
+    const Result anchor_status =
+        dispatch(interpreter, ir::HasChanged{ir::EntityRef::named("status")});
+    CHECK(anchor_status.ok());
+    const auto* anchor_status_view =
+        std::get_if<ir::View>(&anchor_status.result);
+    if (const auto* change = anchor_status_view == nullptr
+                                  ? nullptr
+                                  : std::get_if<ir::ChangeView>(anchor_status_view)) {
+        CHECK(change->changed);
+    }
     const std::optional<SVGNode> filled_group = raw_node(document, "status");
     const std::optional<SVGNode> filled_rect_node = raw_node(document, "status-rect");
     CHECK(filled_group.has_value());
@@ -240,15 +337,15 @@ int main() {
         CHECK(is_rgb(filled_rect_node->paint_attr.fill, 0, 0, 255));
     }
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::EntityRef::named("status"), "class",
+                   ir::SetProperty{ir::EntityRef::named("status"), "class",
                                           "boxed"})
               .ok());
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::EntityRef::named("status"), "opacity",
+                   ir::SetProperty{ir::EntityRef::named("status"), "opacity",
                                           "0.75"})
               .ok());
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::EntityRef::named("status"), "transform",
+                   ir::SetProperty{ir::EntityRef::named("status"), "transform",
                                           "translate(9 11)"})
               .ok());
     const std::optional<SVGNode> styled_group = raw_node(document, "status");
@@ -264,8 +361,8 @@ int main() {
     }
 
     const Result unsupported =
-        dispatch(interpreter, operation::SetProperty{
-                                  operation::EntityRef::named("status"), "cx", "1"});
+        dispatch(interpreter, ir::SetProperty{
+                                  ir::EntityRef::named("status"), "cx", "1"});
     CHECK(!unsupported.ok());
     if (const auto* failure = std::get_if<ir::Failure>(&unsupported.result)) {
         CHECK(failure->plugin == "svg-editor.box");
@@ -273,41 +370,34 @@ int main() {
     }
 
     const Result ungroup =
-        dispatch(interpreter, operation::Ungroup{operation::EntityRef::named("status")});
+        dispatch(interpreter, ir::Ungroup{ir::EntityRef::named("status")});
     CHECK(!ungroup.ok());
     if (const auto* failure = std::get_if<ir::Failure>(&ungroup.result)) {
         CHECK(failure->code == "unsupported-operation");
     }
 
-    CHECK(dispatch(interpreter, operation::Create{
-                          operation::CreateRect{
-                              "note", Length{2.0F, Length::Unit::UserUnit},
-                              Length{3.0F, Length::Unit::UserUnit},
-                              Length{4.0F, Length::Unit::UserUnit},
-                              Length{5.0F, Length::Unit::UserUnit}, std::nullopt,
-                              operation::EntityRef::named("status"), true}})
+    CHECK(dispatch(interpreter,
+                   ir::CreateNode{"note", "svg:rect",
+                                  ir::EntityRef::named("status"), true})
               .ok());
     const ir::TreeView with_child = interpreter.tree();
-    CHECK(with_child.rows.size() == 3);
+    CHECK(with_child.rows.size() == 5);
     CHECK(row(with_child, "note") != nullptr);
-    CHECK(row(with_child, "status-rect") == nullptr);
+    CHECK(row(with_child, "status-rect") != nullptr);
 
-    CHECK(dispatch(interpreter, operation::Undo{}).ok());
-    CHECK(interpreter.tree().rows.size() == 2);
-    CHECK(dispatch(interpreter, operation::Redo{}).ok());
-    CHECK(interpreter.tree().rows.size() == 3);
+    CHECK(dispatch(interpreter, ir::Undo{}).ok());
+    CHECK(interpreter.tree().rows.size() == 4);
+    CHECK(dispatch(interpreter, ir::Redo{}).ok());
+    CHECK(interpreter.tree().rows.size() == 5);
 
-    CHECK(dispatch(interpreter, operation::Create{
-                          operation::CreateRect{
-                              "detached", user_length(1.0F), user_length(2.0F),
-                              user_length(3.0F), user_length(4.0F), std::nullopt,
-                              operation::EntityRef::root(), false}})
+    CHECK(dispatch(interpreter,
+                   ir::CreateNode{"detached", "svg:rect"})
               .ok());
     const std::optional<Id> detached = document.find("detached");
     CHECK(detached.has_value());
     const Result attached =
-        dispatch(interpreter, operation::AddTo{operation::EntityRef::named("status"),
-                                               operation::EntityRef::named("detached")});
+        dispatch(interpreter, ir::AddTo{ir::EntityRef::named("status"),
+                                               ir::EntityRef::named("detached")});
     CHECK(attached.ok());
     CHECK(report_summary(attached).find("detached added to box#status") != std::string::npos);
     const std::optional<Id> status_anchor = document.find("status");
@@ -317,15 +407,15 @@ int main() {
     }
     CHECK(row(interpreter.tree(), "detached") != nullptr);
 
-    CHECK(dispatch(interpreter, operation::AddTo{operation::EntityRef::root(),
-                                                 operation::EntityRef::named("detached")})
+    CHECK(dispatch(interpreter, ir::AddTo{ir::EntityRef::root(),
+                                                 ir::EntityRef::named("detached")})
               .ok());
     if (detached.has_value()) CHECK(document.parent(*detached) == document.root());
 
     CHECK(dispatch(interpreter,
-                   operation::Group{"pair",
-                                    {operation::EntityRef::named("status"),
-                                     operation::EntityRef::named("detached")}})
+                   ir::Group{"pair",
+                                    {ir::EntityRef::named("status"),
+                                     ir::EntityRef::named("detached")}})
               .ok());
     CHECK(row(interpreter.tree(), "pair") != nullptr);
     if (detached.has_value()) {
@@ -333,58 +423,55 @@ int main() {
         CHECK(pair.has_value());
         if (pair.has_value()) CHECK(document.parent(*detached) == pair);
     }
-    CHECK(dispatch(interpreter, operation::Ungroup{operation::EntityRef::named("status")})
+    CHECK(dispatch(interpreter, ir::Ungroup{ir::EntityRef::named("status")})
               .ok() == false);
     const Result hidden_group =
-        dispatch(interpreter, operation::Group{
-                                  "leak", {operation::EntityRef::named("status-rect"),
-                                           operation::EntityRef::named("detached")}});
+        dispatch(interpreter, ir::Group{
+                                  "leak", {ir::EntityRef::named("status-rect"),
+                                           ir::EntityRef::named("detached")}});
     CHECK(!hidden_group.ok());
     CHECK(has_code(hidden_group, "missing-entity"));
-    CHECK(dispatch(interpreter, operation::AddTo{operation::EntityRef::root(),
-                                                 operation::EntityRef::named("status")})
+    CHECK(dispatch(interpreter, ir::AddTo{ir::EntityRef::root(),
+                                                 ir::EntityRef::named("status")})
               .ok());
-    CHECK(dispatch(interpreter, operation::Delete{operation::EntityRef::named("pair")}).ok());
+    CHECK(dispatch(interpreter, ir::Delete{ir::EntityRef::named("pair")}).ok());
     CHECK(row(interpreter.tree(), "status") != nullptr);
     CHECK(row(interpreter.tree(), "detached") == nullptr);
 
-    CHECK(dispatch(interpreter,
-                   operation::ExtensionOperation{
-                       "svg-editor.box",
-                       "create box",
-                       {"doomed", "0", "0", "1", "1", "Doomed"}})
+    CHECK(create_box(plugins,
+                     {"create", "box", "doomed", "0", "0", "1", "1",
+                      "Doomed"})
               .ok());
-    CHECK(dispatch(interpreter, operation::Delete{operation::EntityRef::named("doomed")})
+    CHECK(dispatch(interpreter, ir::Delete{ir::EntityRef::named("doomed")})
               .ok());
     CHECK(!document.find("doomed").has_value());
     CHECK(!document.find("doomed-rect").has_value());
     CHECK(!document.find("doomed-label").has_value());
 
-    CHECK(dispatch(interpreter, operation::Create{
-                          operation::CreateGroup{"other"}})
+    CHECK(dispatch(interpreter, ir::CreateNode{"other", "svg:g"})
               .ok());
     if (status_anchor.has_value()) CHECK(document.find("status") == status_anchor);
-    CHECK(dispatch(interpreter, operation::Front{operation::EntityRef::named("status")}).ok());
-    const std::vector<Id> front_order = document.children(document.root());
+    CHECK(dispatch(interpreter, ir::Front{ir::EntityRef::named("status")}).ok());
+    const std::vector<Id> front_order = child_ids(document, document.root());
     CHECK(!front_order.empty());
     if (!front_order.empty() && status_anchor.has_value()) {
         CHECK(front_order.back() == *status_anchor);
     }
-    CHECK(dispatch(interpreter, operation::Back{operation::EntityRef::named("status")}).ok());
-    const std::vector<Id> back_order = document.children(document.root());
+    CHECK(dispatch(interpreter, ir::Back{ir::EntityRef::named("status")}).ok());
+    const std::vector<Id> back_order = child_ids(document, document.root());
     CHECK(!back_order.empty());
     if (!back_order.empty() && status_anchor.has_value()) {
         CHECK(back_order.front() == *status_anchor);
     }
-    CHECK(dispatch(interpreter, operation::Delete{operation::EntityRef::named("other")}).ok());
+    CHECK(dispatch(interpreter, ir::Delete{ir::EntityRef::named("other")}).ok());
 
-    CHECK(dispatch(interpreter, operation::Save{std::string{SVG_EDITOR_BOX_TEST_FILE}}).ok());
+    CHECK(dispatch(interpreter, ir::Save{std::string{SVG_EDITOR_BOX_TEST_FILE}}).ok());
     CHECK(std::filesystem::exists(SVG_EDITOR_BOX_TEST_FILE));
-    CHECK(dispatch(interpreter, operation::Read{std::string{SVG_EDITOR_BOX_TEST_FILE}}).ok());
+    CHECK(dispatch(interpreter, ir::Read{std::string{SVG_EDITOR_BOX_TEST_FILE}}).ok());
     const ir::TreeView loaded = interpreter.tree();
     CHECK(row(loaded, "status") != nullptr);
-    CHECK(row(loaded, "status-rect") == nullptr);
-    CHECK(row(loaded, "status-label") == nullptr);
+    CHECK(row(loaded, "status-rect") != nullptr);
+    CHECK(row(loaded, "status-label") != nullptr);
     CHECK(row(loaded, "note") != nullptr);
     CHECK(document.element_count() == 4);
 
@@ -395,9 +482,15 @@ int main() {
     const ir::TreeView restarted_tree = restarted.tree();
     const ir::Entity* restarted_box = row(restarted_tree, "status");
     CHECK(restarted_box != nullptr);
-    if (restarted_box != nullptr) CHECK(restarted_box->type == "svg-editor.box");
-    CHECK(row(restarted_tree, "status-rect") == nullptr);
-    CHECK(row(restarted_tree, "status-label") == nullptr);
+    if (restarted_box != nullptr) CHECK(restarted_box->type == "svg:g");
+    const std::optional<ir::Entity> restarted_virtual =
+        restarted.entity("status");
+    CHECK(restarted_virtual.has_value());
+    if (restarted_virtual) {
+        CHECK(restarted_virtual->type == "svg-editor.box");
+    }
+    CHECK(row(restarted_tree, "status-rect") != nullptr);
+    CHECK(row(restarted_tree, "status-label") != nullptr);
 
     return failures == 0 ? 0 : 1;
 }
