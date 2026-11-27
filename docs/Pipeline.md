@@ -344,6 +344,9 @@ The interpreter translates backend views, events, history, and refusals into
 | `init`, `read`, `save` | OneShot | file operations |
 | `dir` | OneShot | `ListDirectory` |
 
+`dir` is supplied by `directory.dll`, not by the core command table. With that module
+unloaded, the command is absent from help and resolves as an unknown instruction.
+
 Type-specific rows resolve the projected type before invoking the registered handler.
 The type handler is responsible for translating the semantic operation into intents;
 it cannot substitute a different frontend command.

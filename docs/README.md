@@ -54,15 +54,17 @@ cmake --preset default \
   -DSVG_EDITOR_TINYXML2_TAG=11.0.0
 ```
 
-The normal build also creates `Ui/plugins/stats.dll`, `Ui/plugins/star.dll`,
-`Ui/plugins/box.dll`, and `Ui/plugins/match.dll` beside the executable. Plugin
-modules must be built with the same C++ toolchain as the host.
+The normal build also creates `Ui/plugins/basic.dll`, `Ui/plugins/stats.dll`,
+`Ui/plugins/directory.dll`, `Ui/plugins/star.dll`, `Ui/plugins/box.dll`, and
+`Ui/plugins/match.dll` beside the executable. Plugin modules must be built with the
+same C++ toolchain as the host.
 
 ## Running
 
 ```sh
 build/ninja-local-dep/Ui/svg-editor.exe     # the prompt, one instruction per line
 build/ninja-local-dep/Ui/svg-editor.exe "init; create g markers; create rect box 0 0 10 10 #ff0000 in markers; tree"
+build/ninja-local-dep/Ui/svg-editor.exe --config plugins.config.json "init; stats; dir"
 ```
 
 The interactive prompt starts with `svg-editor <version> — type 'help' for commands`.
@@ -133,7 +135,7 @@ The instructions are:
 | `init [w] [h]`                                  | a fresh document, 800x600 by default                       |
 | `read <file.svg>`                               | read a document                                            |
 | `save [file.svg]`                               | write it, where it was read from by default                |
-| `dir`                                           | list the process's current directory                       |
+| `dir`                                           | list the process's current directory, loaded from `directory.dll` |
 | `help` / `exit`                                 | show the command list / leave the editor                   |
 
 `dir` lists the direct children of the CLI process's current working directory. It
@@ -147,15 +149,18 @@ and an empty directory prints `(empty directory)`. `dir` takes no path arguments
 listing failure prints `error: cannot read directory: <absolute-current-path>` and leaves
 the session ready for the next instruction.
 
-`stats` is a read-command plugin; `box` and `match` are combined data/command/type-handler
-plugins. Core document commands and plugin commands share one registry with
+`stats` is a read-command plugin, `dir` is a one-shot command plugin, and `box` and
+`match` are combined data/command/type-handler plugins. Core document commands and plugin
+commands share one registry with
 read/write/one-shot capability variants. The CLI tokenizes a line once, checks registered
 multi-word phrases such as `create box`, and otherwise reports an unknown command.
 Plugins placed in the directory next to `svg-editor.exe` appear in `help`; malformed DLLs
 and invalid registrations are rejected without preventing the editor or other plugins
 from running. `SVG_EDITOR_PLUGINS_DIR` overrides the directory, which is useful for
-checking behavior with no plugins. See [Plugins.md](Plugins.md) for the ABI, command
-flows, closed IR, Intent-only handlers, and projections.
+checking behavior with no plugins. `--config <file>` selects an ordered plugin list
+instead, with manifest validation and all-or-nothing batch rollback. See
+[Plugins.md](Plugins.md) for the ABI, configuration format, command flows, closed IR,
+Intent-only handlers, and projections.
 
 Every `set` line becomes the same closed `SetProperty` frontend operation carrying an
 entity id, property tag, and original value text. The interpreter resolves the projected

@@ -36,10 +36,26 @@ extern "C" void svg_editor_register_operations(OperationPluginSet&);
 extern "C" void svg_editor_register_briefs(BriefPluginSet&);
 ```
 
+It may also export a contribution manifest used by configuration loading:
+
+```C++
+struct PluginManifest {
+    std::string_view name;
+    std::span<const std::string_view> shapes;
+    std::span<const std::string_view> commands;
+    std::span<const std::string_view> decorators;
+    std::span<const std::string_view> attributes;
+};
+
+extern "C" const PluginManifest* svg_editor_plugin_manifest();
+```
+
 At least one registration function must exist. The loader calls every exported
 function into temporary staging sets. A malformed facet, invalid schema, invalid type
 operation, duplicate/reserved command, mismatched ABI, or callback exception rejects
-the entire module. Previously loaded modules remain usable.
+the entire module. Previously loaded modules remain usable. Configuration loading
+additionally requires the manifest and rejects it when its declared contribution sets
+differ from the callbacks that were actually staged.
 
 ## Closed operation model
 
@@ -384,12 +400,50 @@ stats
 rect: 3  circle: 1  text: 2  (total 6, containers 1)
 ```
 
+## Directory
+
+`dir` is a command-only plugin in `directory.dll`. Its `UserOneShotFn` returns the
+closed `ir::ListDirectory` operation, so directory access still passes through the
+FileSystem adapter and IR boundary. It does not require an initialized document and
+does not alter document state or history. Without the DLL the command is absent from
+help and is an unknown instruction.
+
+## Configuration loading
+
+The default code-driven composition discovers every DLL in the executable-adjacent
+plugins directory. The equivalent configuration-driven composition selects an ordered
+list with `--config`:
+
+```json
+{
+  "plugins": [
+    { "module": "basic" },
+    { "module": "stats" },
+    { "module": "./directory", "options": {} },
+    { "module": "box", "enabled": false }
+  ]
+}
+```
+
+`module` is resolved relative to the configuration file; an omitted extension means
+`.dll`. Entries load in file order, `enabled: false` skips an entry completely, and
+`options` is deliberately ignored by the native loader because there is no generic
+option payload in the closed type model.
+
+Configuration loading is one batch transaction. A missing module, missing manifest,
+manifest mismatch, ABI failure, duplicate registration, or activation exception
+unloads every module added by that batch and restores the previous command and
+interpreter registries. The parser rejects malformed JSON or a missing `plugins` array
+with `error: invalid plugin config`. Per-module failures are reported as `error:` and
+the CLI continues with the previous registry.
+
 ## Discovery
 
 The CLI resolves plugins from the `plugins` directory beside `svg-editor.exe`.
 `SVG_EDITOR_PLUGINS_DIR` overrides that directory; a missing directory means no
 plugins. DLLs load in case-insensitive filename order and remain loaded until process
-shutdown.
+shutdown. `--config <file>` instead selects the ordered configuration list described
+above.
 
 Core command names win. A DLL with an ABI other than version `14` is rejected before
 any host callback is made. Each module's registrations are validated and published

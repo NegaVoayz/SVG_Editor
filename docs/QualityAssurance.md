@@ -1,7 +1,8 @@
 # Quality Assurance
 
-Quality is enforced at four levels: compilation, focused tests, end-to-end pipeline tests,
-and documentation checks. A change is complete only when all four agree.
+Quality is enforced at five levels: compilation, focused tests, end-to-end pipeline tests,
+static size/complexity checks, and documentation checks. A change is complete only when
+all five agree.
 
 ## Test layers
 
@@ -10,23 +11,24 @@ and documentation checks. A change is complete only when all four agree.
 | Compile-time structure | every closed IR, backend action, payload, attribute, and render path is exhaustively handled; missing catalog, Editor binding, callback, or field cases fail syntax-only contract tests | `static_assert` sites plus `compile_fail_*` CTest registrations |
 | Unit tests | IR schema/value validation, operation parsing, generic IR rendering, value parsing, geometry, transforms, storage, history and SVG round trips | `ir`, `interpreter`, `rendering`, `svg_io`, `file_system` |
 | Integration tests | open user commands emit closed IR, type handlers emit Intent values, and transaction flows preserve read/write capability and atomicity | `pipeline`, `create_atomicity`, `transaction_atomicity`, `flow`, `interpreter_box`, `interpreter_match` |
-| Command/plugin tests | compiled core registration, DLL discovery, ABI checks, staged registration failure policy, duplicate precedence, IR command sessions and runtime failures | `core_commands`, `plugin_runtime` |
+| Command/plugin tests | compiled core registration, DLL discovery, configuration loading, manifest mismatch, ABI checks, batch rollback, duplicate precedence, IR command sessions and runtime failures | `core_commands`, `plugin_runtime`, `cli_config_*` |
 | CLI tests | documented command chains, exact structured output, refusals, files and exit behavior | the `cli_*` registrations in CTest |
-| Architecture checks | MVCCHive stays in Model, tinyxml2 stays in FileSystem, and plugin-backed shape behavior stays in its plugin and generic tests | `layering` |
+| Architecture checks | MVCCHive stays in Model, tinyxml2 stays in FileSystem, plugin-backed shape behavior stays in its plugin and generic tests, and every function stays below the cyclomatic/line gates | `layering`, `complexity` |
 | Documentation checks | links, paths, SHAs, recorded metrics and selected command transcripts stay current | `consistency` |
 
 The test suite includes positive and negative paths. Examples include invalid polygon
 point counts, opacity outside `[0,1]`, incomplete projected boxes, unsupported box
 properties, failed SVG replacement, empty transactions, duplicate ids, invalid units,
 transformed-container movement, hidden-member targeting, history checkout, and save/read
-round trips.
+round trips. Plugin loading also covers enabled/disabled entries, ignored options,
+missing modules, malformed JSON, manifest mismatch, and all-or-nothing rollback.
 
 ## Measured snapshot
 
 | metric | recorded value |
 | --- | ---: |
-| Source commits at the validated snapshot | 203 |
-| CTest registrations | 159 |
+| Source commits at the validated snapshot | 207 |
+| CTest registrations | 164 |
 | static_assert occurrences | 89 |
 | source files containing static_assert | 30 |
 
@@ -48,6 +50,8 @@ ctest --preset local-dep --output-on-failure -j 16
 cmake --preset default
 cmake --build --preset default -- -j 16
 ctest --preset default --output-on-failure -j 16
+omen -p . complexity --changed-since <base-ref> --top 0
+omen -p . complexity --changed-since <base-ref> --gate error --max-cyclomatic 3
 ```
 
 ```sh
@@ -65,6 +69,8 @@ the project.
 - Do not commit with compiler warnings; warnings are errors for project sources.
 - Do not accept a new user-facing command without parser, rendering and CLI coverage.
 - Do not accept a new frontend type without IR projection and schema validation.
+- Do not accept a configured plugin batch unless a later failure rolls back every
+  command, type, operation, decorator, and loaded module from that batch.
 - Do not accept a projector without a globally unique `data-kind` selector, explicit
   failure propagation, and coverage proving unrelated projectors are not invoked.
 - Do not accept a new `(TypeId, OperationKind)` handler without positive coverage and
@@ -75,6 +81,8 @@ the project.
 - Do not accept an SVG subset change without reader and writer round-trip coverage.
 - Do not weaken exhaustive dispatch or compile-time assertions to make a new case build.
 - Run `git diff --check` before each commit.
+- Keep every function strictly below 80 lines and cyclomatic complexity 4; the
+  repository-wide `complexity` CTest enforces both thresholds.
 - Run the full CTest suite after the final change in a round.
 
 ## Manual review

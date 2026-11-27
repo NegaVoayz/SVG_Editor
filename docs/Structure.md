@@ -22,6 +22,7 @@ This document maps module ownership, extension boundaries, and dependency direct
 | `Plugins/Box/` | box data, command, and type handlers | PluginApi |
 | `Plugins/Match/` | match data, command, and type handlers | PluginApi |
 | `Plugins/Stats/` | read-only IR command plugin | PluginApi |
+| `Plugins/Directory/` | standalone `dir` command plugin | PluginApi |
 | `Ui/` | text syntax, native directives, rendering, core command table | Ir, Interpreter |
 | `Cli` executable | composition root and prompt | Ui, Interpreter, Plugin, Model, Editor, FileSystem |
 
@@ -84,6 +85,23 @@ The openness differs at each stage:
 
 This is intentional. Commands and type semantics need extension; the language spoken
 between them must stay analyzable.
+
+## Extension points
+
+The four Phase-2 extension roles map to closed registries and typed callbacks:
+
+| role | host registry | termination point |
+| --- | --- | --- |
+| shape provider | `DataPluginSet` and a `DataRegistration` projector | a projected `ir::Entity` or typed `ir::Failure` |
+| user command | `CommandSet` with `UserReadFn`, `UserWriteFn`, or `UserOneShotFn` | closed `ir::Operation` sequence or terminal `CommandOutput` |
+| tree decorator | `BriefPluginSet` | fragments joined by the Interpreter into one brief string |
+| attribute handler | the target type's `OperationKind::SetProperty` handler | typed `Set<Field>` intents |
+
+The names are intentionally different from the TypeScript-facing assignment vocabulary,
+but the ownership is the same. A provider never manufactures a new IR alternative, a
+decorator never renders the tree, and an attribute handler never reaches into the
+backend store. The registry validates identities and publishes a closed type image; the
+host does not contain a fallback dispatcher for unknown extension kinds.
 
 ## Closed frontend IR
 
@@ -174,10 +192,10 @@ This lets a command decide dynamically how many IR operations to emit.
   once on success.
 - One-shot callbacks produce exactly one IR operation at an independent boundary.
 
-Basic, Box, and Match `create` commands use WriteFn. Stats uses ReadFn. Core document
-commands are installed into the same registry; `tree` and `show` use the read-command
-form, while operations with their own boundary use one-shot callbacks. `help`, `exit`,
-comments, and `zoom` stay native in Ui.
+Basic, Box, and Match `create` commands use WriteFn. Stats uses ReadFn and Directory
+uses the one-shot form. Core document commands are installed into the same registry;
+`tree` and `show` use the read-command form, while operations with their own boundary
+use one-shot callbacks. `help`, `exit`, comments, and `zoom` stay native in Ui.
 
 Type-specific parameter registration is not part of this round; each callback parses
 its `ParsedCommandView` directly.
@@ -316,6 +334,7 @@ svg_editor_register_commands(CommandSet&);
 svg_editor_register_data(DataPluginSet&);
 svg_editor_register_operations(OperationPluginSet&);
 svg_editor_register_briefs(BriefPluginSet&);
+svg_editor_plugin_manifest();
 ```
 
 At least one entry point must exist. The runtime stages all registrations from one
@@ -331,6 +350,10 @@ Failure policy:
   staged module;
 - reserved core command: reject the attempted registration;
 - callback exception: reject the whole module.
+
+The default loader scans the executable-adjacent directory. The alternative
+`--config` loader stages the listed modules as one batch, checks each manifest against
+its staged contributions, and rolls every newly loaded module back if any entry fails.
 
 No plugin receives a frontend mutation API outside its declared flow capability.
 

@@ -11,8 +11,8 @@ test index:
 
 | metric | recorded value |
 | --- | ---: |
-| Source commits at the validated snapshot | 203 |
-| CTest registrations | 159 |
+| Source commits at the validated snapshot | 207 |
+| CTest registrations | 164 |
 | static_assert occurrences | 89 |
 | source files containing static_assert | 30 |
 
@@ -29,6 +29,11 @@ test index:
    matched as substrings. These cover polygons, escaped text, the plugin-backed box and
    match, zoom, and incomplete-box diagnostics. A CLI that cannot be launched is reported as an
    environment failure, separately from a transcript mismatch.
+9. The `complexity` CTest invokes omen's native cyclomatic gate and independently parses
+   its JSON report so every function also remains below 80 lines.
+10. Configuration-loading CLI tests run the same compiled plugin modules through an
+    ordered manifest-backed list and check disabled entries, malformed configuration,
+    missing modules, and batch rollback.
 
 ## Why this exists
 
