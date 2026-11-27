@@ -232,6 +232,27 @@ the structure. Each row records the faulty artefact, the evidence that exposed i
 durable correction; commit hashes identify the exact changes, while the quoted commands
 and output make the discovery reviewable.
 
+### Boundary ambiguity and over-generalization
+
+The most expensive AI-produced changes did not come from isolated coding mistakes. They
+came from treating an underspecified boundary as an invitation to invent a general
+mechanism. Once an invariant was left implicit, the generated implementation often chose
+the most extensible-looking shape, and later work had to remove the resulting second
+language or second dispatcher.
+
+| ambiguous starting point | generated interpretation | why it violated the design | durable correction |
+| --- | --- | --- | --- |
+| IR should support extensible frontend behavior. | An open extension operation, extension parser, dynamic route/access metadata and plugin-owned command syntax were introduced in the closed frontend protocol. | If commands and IR can both acquire plugin-defined operations, the command layer no longer has a purpose as the open boundary. The interpreter also loses a finite vocabulary that can be exhaustively checked. | User commands are open. `ir::Operation` is a fixed operation set. Frontend data types remain open through registration, but types terminate at the interpreter. Backend Intent has both closed operations and closed operand types. |
+| Type handlers should be extensible translators. | A plugin handler emitted more IR, effectively asking the interpreter to recursively interpret plugin-generated frontend operations. The translator then grew beyond 1600 lines while accumulating routing and recursion concerns. | A translator that accepts IR and returns IR is another interpreter, not a terminal IR-to-Intent translation boundary. It also lets plugins manufacture commands that do not exist in the command vocabulary. | Each `(TypeId, OperationKind)` handler is terminal and emits only closed typed Intent values through `IntentFlow`. Re-emitted IR, core-flow fallback and `handled/unsupported` continuation were removed. Translation responsibilities were split into focused units. |
+| The registered `data-kind` should select a projector. | Projection tried registered projectors one at a time in registration order until one matched. | This made a semantic map look like a search list: lookup was O(N), plugin order became observable, and mutually exclusive box/match style checks could execute in sequence on one path. | Selectors are globally unique and indexed by hash. The interpreter performs one lookup, selects exactly one projector, and treats failure as terminal. A missing selector keeps the raw SVG entity; an unmarked or unknown group never probes unrelated projectors. |
+| `set` should have one concrete operation per editable field. | Generator-style `Set` types multiplied templates across fields and types, while a later runtime name table prevented plugins from owning their own property vocabulary. | The first form produced combinatorial declarations and still had same-name/different-field ambiguity. The second moved type semantics back into a closed host table and made the Basic plugin's responsibility unclear. | `Set<Field>` carries a typed field descriptor and member pointer. `IntentCatalog` stays a closed host inventory, while the target type's registered `SetProperty` handler owns the mapping from a user-facing property to one of those concrete actions. |
+| Closed type sets should be handled with switches, `if constexpr` chains or long `if` ladders. | Type questions were spread across function bodies, making additions touch many dispatch sites and producing hard-to-audit control flow. | The syntax hid the distinction between a genuine runtime sum, a compile-time type mapping and a sequence of unrelated conditions. It also encouraged missing-case fallbacks instead of a named assertion. | Use `std::variant + std::visit + handle<T>` for closed runtime data and primary-specialized function templates with `static_assert(always_false<T>, ...)` for type mappings. A new `switch`, `constexpr if`, or three-or-more-way same-value `if` chain requires explicit review and a lower-complexity alternative check first. |
+
+These failures explain why the repository rules are unusually specific. The rules are not
+stylistic preferences layered on top of the architecture; they encode corrections that
+were required when an ambiguous instruction was implemented as a new generalized
+mechanism instead of a constrained change at the owning boundary.
+
 | proposal or artefact | what was wrong | how it was confirmed | how it was corrected | how it is prevented from recurring |
 | --- | --- | --- | --- | --- |
 | The storage chapter claimed that a quoted run could not contain a quote. | Quote and backslash escaping were already implemented and tested. | `build/ninja-local-dep/Ui/svg-editor.exe 'init; create text t 0 0 "a\"b"; show t'` printed `text="a\"b"`. | The obsolete claim was removed in `0f8a329`. | The parser and rendering tests retain escaped-input coverage, and `consistency` executes the quoted-text transcript. |

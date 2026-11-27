@@ -27,7 +27,7 @@ missing modules, malformed JSON, manifest mismatch, and all-or-nothing rollback.
 
 | metric | recorded value |
 | --- | ---: |
-| Source commits at the validated snapshot | 207 |
+| Source commits at the validated snapshot | 208 |
 | CTest registrations | 164 |
 | static_assert occurrences | 89 |
 | source files containing static_assert | 30 |
@@ -64,6 +64,28 @@ The Clang and GCC local-dependency builds are both used during review. Clang is 
 current primary compiler for warning diagnostics; GCC guards the MinGW toolchain used by
 the project.
 
+## Structural limits
+
+The size and dispatch rules exist to keep extension boundaries reviewable and to reduce
+incremental compilation cost:
+
+- a new or substantially modified source file is split until every resulting source file
+  is strictly below 300 lines;
+- every function stays strictly below 80 lines and cyclomatic complexity 4;
+- public headers expose only APIs that already have cross-file callers;
+- a new `switch`, `constexpr if`, or three-or-more-way `if` chain over one condition
+  requires prior review and an explanation of why a closed-variant visitor, template
+  specialization, lookup table or simpler control flow is insufficient;
+- mutually exclusive type checks run once on the selected path rather than as an ordered
+  probe chain;
+- type selection and registration lookup use hash maps when the key space is open;
+- translator handlers emit closed Intent values directly and never generate more IR.
+
+These limits also prevent two failure modes observed during implementation: a translator
+growing into a 1600-line recursive interpreter, and per-field template expansion becoming
+larger than the vocabulary it represented. The target is small modules with one reason to
+change, not merely short functions produced by compressing code.
+
 ## Acceptance rules
 
 - Do not commit with compiler warnings; warnings are errors for project sources.
@@ -83,6 +105,8 @@ the project.
 - Run `git diff --check` before each commit.
 - Keep every function strictly below 80 lines and cyclomatic complexity 4; the
   repository-wide `complexity` CTest enforces both thresholds.
+- Keep newly added or substantially modified source files strictly below 300 lines, and
+  keep headers limited to interfaces with real cross-file callers.
 - Run the full CTest suite after the final change in a round.
 
 ## Manual review

@@ -14,6 +14,130 @@ split across [Process.md](Process.md), [QualityAssurance.md](QualityAssurance.md
 [Consistency.md](Consistency.md); [Submission.md](Submission.md) defines how the tagged
 archive is published and built.
 
+## Architecture and extension design
+
+The project separates four extension roles from the closed language between them:
+
+| extension role | registration surface | termination rule |
+| --- | --- | --- |
+| shape/type provider | `DataPluginSet` with a `TypeDescriptor` and optional `data-kind` projector | produces one projected frontend entity or a typed failure |
+| user command | `CommandSet` with a read, write or one-shot callback | produces closed IR operations or terminal command output |
+| tree decorator | `BriefPluginSet` | contributes text fragments; the interpreter joins them |
+| attribute handler | the target type's `SetProperty` handler | emits concrete typed Intent values |
+
+The command boundary is open, but the language below it is not:
+
+```text
+open UserCommand
+  -> closed IR operation, open frontend type
+  -> interpreter type handler
+  -> closed Intent operation, closed operand type
+  -> Planner / Editor / FileSystem / Model
+```
+
+`ir::Operation` is a fixed variant. Plugins may register frontend types and their
+projectors/handlers, but they cannot add an IR alternative, add a route, or emit more IR
+from a type handler. The handler is the terminal translator for one
+`(TypeId, OperationKind)` pair and receives only the `IntentFlow` actions allowed for
+that boundary.
+
+## Plugin assembly
+
+There are two equivalent assembly modes:
+
+- **Code-driven discovery:** the CLI scans the executable-adjacent `plugins` directory
+  and loads every valid DLL in deterministic filename order.
+- **Configuration-driven assembly:** `--config <file>` loads an ordered module list. A
+  relative module path is resolved from the configuration file, `enabled: false` skips
+  an entry, and `options` is accepted but ignored because the native ABI has no generic
+  option payload.
+
+Both modes use the same staging and publication path. A module exports its registration
+functions plus `svg_editor_plugin_manifest`; configuration loading compares the declared
+shape, command, decorator and attribute sets with what was actually registered. A
+missing module, ABI mismatch, manifest mismatch, duplicate registration or activation
+exception rejects the whole configured batch and unloads every module added by it.
+
+```json
+{
+  "plugins": [
+    { "module": "basic" },
+    { "module": "stats" },
+    { "module": "./directory" },
+    { "module": "box", "enabled": false }
+  ]
+}
+```
+
+The detailed ABI, contribution schema and failure policy are in
+[Plugins.md](Plugins.md).
+
+## Before and after
+
+The first implementation let frontend behavior remain open too far down the stack:
+
+```text
+Ui syntax -> plugin dispatch -> ExtensionOperation -> more dynamic routing -> backend
+```
+
+That blurred the distinction between a user command and an IR operation. A later
+translator let plugins produce IR from IR, temporarily turning the IR-to-Intent layer
+into a recursive interpreter and growing it beyond 1600 lines. Projection also probed
+registered types one by one, making a `data-kind` map behave like an O(N) search list.
+
+The current shape closes each boundary at the point where its semantics terminate:
+
+```text
+Cli -> Ui command registry -> Interpreter -> Planner -> Editor -> Model -> MVCCHive
+                                        \-> FileSystem -> Model
+                                                      \-> tinyxml2
+```
+
+- command phrases and frontend types are open at their registries;
+- IR operations are closed and exhaustively dispatched;
+- type handlers translate once into closed typed Intents;
+- `data-kind` selection is one hash lookup with exactly one selected projector;
+- a failed lookup or handler is terminal, with no order-dependent scan or fallback.
+
+## Design decisions
+
+- **IR is closed in operations and open in frontend types.** This keeps command syntax
+  extensible without letting plugins invent a second executable language.
+- **Intent is closed in operations and operand types.** A handler cannot add a backend
+  field or reach around the Editor, FileSystem or Model.
+- **Translation is direct.** A handler never emits IR, starts another command or asks a
+  fallback handler to continue. The flow closes on the first failed Intent.
+- **Mutually exclusive semantics run once.** A group cannot be probed as box, then match,
+  then a generic shape; the selected `data-kind` determines the single path.
+- **`Set<Field>` uses typed descriptors and member pointers.** Per-field template
+  explosion and a runtime field-name table were both rejected. The plugin owns the
+  mapping from its user-facing property to a concrete host field action.
+- **Small units are enforced.** New or substantially modified source files stay below
+  300 lines, functions stay below 80 lines with cyclomatic complexity below 4, and
+  headers expose only APIs with real cross-file callers.
+- **Type dispatch stays explicit.** Closed runtime data uses
+  `std::variant + std::visit + handle<T>`; compile-time type mappings use
+  primary-specialized templates with `static_assert(always_false<T>, ...)`. New
+  `switch`, `constexpr if` or long same-value `if` chains require review.
+
+## AI collaboration checks
+
+The architecture rules were refined in response to concrete failures, not only style
+preferences:
+
+| failure | correction |
+| --- | --- |
+| An underspecified IR extension point became an open operation/parser/router design. | Commands are open; IR operations are fixed; frontend types close when they become Intent values. |
+| A plugin translator generated IR from IR and the translator exceeded 1600 lines. | Handlers translate directly to closed Intent values; translator responsibilities were split into smaller units. |
+| Projectors were tried in registration order. | Globally unique `data-kind` selectors use a hash lookup and select exactly one path. |
+| Field-generated `Set` templates became combinatorial, while a runtime name table removed plugin ownership. | `Set<Field>` carries a member-bound typed descriptor, and the type's registered handler owns property dispatch. |
+| Large `switch`, `constexpr if` and `if` chains spread closed-type handling across files. | Exhaustive visitors and primary-specialized templates replace them; additions require an explicit review of the lower-complexity alternatives. |
+
+The review evidence and commit-level history are recorded in
+[Process.md](Process.md#boundary-ambiguity-and-over-generalization), and the automated
+size, complexity and documentation gates are described in
+[QualityAssurance.md](QualityAssurance.md#structural-limits).
+
 ## Requirements
 
 - A C++23 toolchain. That is the language this project is written in;

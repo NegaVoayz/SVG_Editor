@@ -80,11 +80,14 @@ The openness differs at each stage:
 | --- | --- | --- |
 | UserCommand | open | registered read/write/one-shot callbacks |
 | `ir::Operation` | closed | fixed variant; no extension alternative |
-| type interpretation | open | `(TypeId, OperationKind)` handlers |
-| backend Intent | closed | fixed intents and exhaustive Planner handlers |
+| frontend types | open | registered `TypeId`, schema, projector and `(TypeId, OperationKind)` handlers |
+| backend Intent operations | closed | fixed typed actions and exhaustive Planner handlers |
+| backend Intent operand types | closed | typed fields, member pointers and the compile-time `IntentCatalog` |
 
 This is intentional. Commands and type semantics need extension; the language spoken
-between them must stay analyzable.
+between them must stay analyzable. The frontend type set is open only until the
+interpreter resolves a target. After that resolution, a handler emits closed Intent
+values; it cannot re-enter the IR language or add a backend operand type at runtime.
 
 ## Extension points
 
@@ -234,6 +237,14 @@ type operation, not another parser. Re-emitting IR would make the interpreter a
 recursive language engine and allow type plugins to manufacture commands that do not
 exist in the closed frontend vocabulary.
 
+`Set<Field>` is the result of correcting two rejected extremes. One generated a concrete
+`Set` template per field and type, producing a combinatorial declaration surface and
+ambiguous same-name/different-field cases. The other used a runtime field-name table,
+which removed plugin authority over its own property vocabulary and blurred the Basic
+plugin's responsibility. The final form keeps one typed descriptor per host field, uses
+member pointers to bind the value at the Editor boundary, and lets the registered
+`SetProperty` handler choose the concrete field action for its frontend type.
+
 `IntentCatalog` is a compile-time type list, not a runtime aggregate. Each
 `Set<edit_field::X>`, `Set<edit_field::Width>`, and other field action is an ordinary
 type with its own function-pointer slot in `IntentServices`. A missing catalog entry,
@@ -324,6 +335,11 @@ The projection index is cached until an interpreter-visible write, registration 
 history/file operation, or restart invalidates it. One cached index serves target
 resolution, views, properties, and Brief generation. Undo, redo, checkout, save/read,
 and restart do not preserve a separate virtual model.
+
+Projector selection is a hash lookup, never a registration-order scan. The rejected
+linear probe made lookup O(N), exposed plugin load order and allowed logically exclusive
+types to be tested one after another. A matched selector has exactly one projector; a
+projector failure is terminal and no later registration or raw fallback is attempted.
 
 ## Plugin loading
 
