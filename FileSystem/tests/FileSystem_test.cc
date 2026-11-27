@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -8,6 +9,7 @@
 #include <variant>
 
 #include "Document.hh"
+#include "DirectoryReader.hh"
 #include "FileSystem.hh"
 #include "SvgDocument.hh"
 
@@ -27,11 +29,42 @@ bool write_text(const std::filesystem::path& path, std::string_view text) {
     return file.good();
 }
 
+class FakeDirectoryReader final : public DirectoryReader {
+public:
+    explicit FakeDirectoryReader(std::expected<DirectoryView, std::string> value)
+        : value_(std::move(value)) {}
+
+    std::expected<DirectoryView, std::string> read_current() override {
+        return value_;
+    }
+
+private:
+    std::expected<DirectoryView, std::string> value_;
+};
+
+const DirectoryView* directory_view_of(const Outcome& outcome) {
+    const auto* view = std::get_if<View>(&outcome.result);
+    return view == nullptr ? nullptr : std::get_if<DirectoryView>(view);
+}
+
 }  // namespace
 
 #define CHECK(condition) check((condition), #condition, __LINE__)
 
 int main() {
+    CHECK(classify_directory_status(
+              std::filesystem::file_status{std::filesystem::file_type::directory}) ==
+          DirectoryEntryKind::Directory);
+    CHECK(classify_directory_status(
+              std::filesystem::file_status{std::filesystem::file_type::regular}) ==
+          DirectoryEntryKind::File);
+    CHECK(classify_directory_status(
+              std::filesystem::file_status{std::filesystem::file_type::character}) ==
+          DirectoryEntryKind::Other);
+    CHECK(classify_directory_status(
+              std::filesystem::file_status{std::filesystem::file_type::not_found}) ==
+          DirectoryEntryKind::Other);
+
     SvgNode root = SvgNode::element("svg");
     root.add_attribute("width", "10\"");
 
@@ -67,6 +100,53 @@ int main() {
     CHECK(!no_source.ok());
     CHECK(std::holds_alternative<fault::MissingSourcePath>(no_source.refusal()));
 
+    FakeDirectoryReader fake_reader{DirectoryView{
+        "C:/work",
+        {{"z-last", DirectoryEntryKind::Other},
+         {"beta.txt", DirectoryEntryKind::File},
+         {"zeta", DirectoryEntryKind::Directory},
+         {"alpha.txt", DirectoryEntryKind::File},
+         {"alpha", DirectoryEntryKind::Directory}}}};
+    FileSystem fake_files{document, fake_reader};
+    const Outcome fake_listing = fake_files.translate(ListDirectory{});
+    CHECK(fake_listing.ok());
+    CHECK(fake_listing.kind == Kind::View);
+    const auto* fake_view = directory_view_of(fake_listing);
+    CHECK(fake_view != nullptr);
+    if (fake_view != nullptr) {
+        CHECK(fake_view->path == "C:/work");
+        CHECK(fake_view->entries.size() == 5);
+        CHECK(fake_view->entries[0].name == "alpha");
+        CHECK(fake_view->entries[0].kind == DirectoryEntryKind::Directory);
+        CHECK(fake_view->entries[1].name == "zeta");
+        CHECK(fake_view->entries[1].kind == DirectoryEntryKind::Directory);
+        CHECK(fake_view->entries[2].name == "alpha.txt");
+        CHECK(fake_view->entries[2].kind == DirectoryEntryKind::File);
+        CHECK(fake_view->entries[3].name == "beta.txt");
+        CHECK(fake_view->entries[3].kind == DirectoryEntryKind::File);
+        CHECK(fake_view->entries[4].name == "z-last");
+        CHECK(fake_view->entries[4].kind == DirectoryEntryKind::Other);
+    }
+
+    FakeDirectoryReader empty_reader{DirectoryView{"C:/empty", {}}};
+    FileSystem empty_files{document, empty_reader};
+    const Outcome empty_listing = empty_files.translate(ListDirectory{});
+    const auto* empty_view = directory_view_of(empty_listing);
+    CHECK(empty_view != nullptr);
+    if (empty_view != nullptr) CHECK(empty_view->entries.empty());
+
+    FakeDirectoryReader failing_reader{std::unexpected(std::string{"C:/denied"})};
+    FileSystem failing_files{document, failing_reader};
+    const Outcome failed_listing = failing_files.translate(ListDirectory{});
+    CHECK(!failed_listing.ok());
+    CHECK(std::holds_alternative<fault::CannotReadDirectory>(
+        failed_listing.refusal()));
+    if (std::holds_alternative<fault::CannotReadDirectory>(
+            failed_listing.refusal())) {
+        CHECK(std::get<fault::CannotReadDirectory>(failed_listing.refusal()).path ==
+              "C:/denied");
+    }
+
     const Outcome opened = file_system.translate(Read{source.string()});
     CHECK(opened.ok());
     CHECK(document.find("kept").has_value());
@@ -93,6 +173,46 @@ int main() {
     CHECK(!file_system.translate(Read{invalid.string()}).ok());
     CHECK(document.find("after-explicit-save").has_value());
     CHECK(file_system.translate(Save{std::nullopt}).ok());
+
+    const std::filesystem::path native_directory = directory / "native-listing";
+    const std::filesystem::path native_empty = directory / "native-empty";
+    std::filesystem::create_directories(native_directory / "alpha");
+    std::filesystem::create_directories(native_directory / "zeta");
+    std::filesystem::create_directories(native_empty);
+    CHECK(write_text(native_directory / ".hidden", "hidden"));
+    CHECK(write_text(native_directory / "demo.svg", "<svg/>"));
+
+    const std::filesystem::path previous_directory =
+        std::filesystem::current_path();
+    std::filesystem::current_path(native_directory);
+    Document native_document;
+    FileSystem native_files{native_document};
+    const Outcome native_listing = native_files.translate(ListDirectory{});
+    std::filesystem::current_path(previous_directory);
+    CHECK(native_listing.ok());
+    const auto* native_view = directory_view_of(native_listing);
+    CHECK(native_view != nullptr);
+    if (native_view != nullptr) {
+        CHECK(native_view->path == native_directory.string());
+        CHECK(native_view->entries.size() == 4);
+        CHECK(native_view->entries[0].name == "alpha");
+        CHECK(native_view->entries[0].kind == DirectoryEntryKind::Directory);
+        CHECK(native_view->entries[1].name == "zeta");
+        CHECK(native_view->entries[1].kind == DirectoryEntryKind::Directory);
+        CHECK(native_view->entries[2].name == ".hidden");
+        CHECK(native_view->entries[2].kind == DirectoryEntryKind::File);
+        CHECK(native_view->entries[3].name == "demo.svg");
+        CHECK(native_view->entries[3].kind == DirectoryEntryKind::File);
+    }
+
+    std::filesystem::current_path(native_empty);
+    const Outcome native_empty_listing = native_files.translate(ListDirectory{});
+    std::filesystem::current_path(previous_directory);
+    const auto* native_empty_view = directory_view_of(native_empty_listing);
+    CHECK(native_empty_view != nullptr);
+    if (native_empty_view != nullptr) {
+        CHECK(native_empty_view->entries.empty());
+    }
 
     CHECK(file_system.translate(Init{}).ok());
     CHECK(!file_system.translate(Save{std::nullopt}).ok());

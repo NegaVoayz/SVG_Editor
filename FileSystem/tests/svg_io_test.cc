@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -20,6 +21,10 @@
 namespace {
 
 int failures = 0;
+
+std::vector<Id> child_ids(const Document& document, Id parent) {
+    return document.children(parent) | std::ranges::to<std::vector<Id>>();
+}
 
 void check(bool condition, const char* expression, int line) {
     if (condition) return;
@@ -281,7 +286,7 @@ int main() {
             CHECK(near(transform.d, 2.0F));
             CHECK(near(numeric_value(transform.e), 23.67949F, 1.0e-3F));
             CHECK(near(numeric_value(transform.f), -2.641016F, 1.0e-3F));
-            CHECK(document.children(*layer).size() == 5);
+            CHECK(child_ids(document, *layer).size() == 5);
         }
     }
 
@@ -398,7 +403,8 @@ int main() {
     // Every rejected file leaves the current tree and source path exactly as they were.
     const Outcome before_failure_tree = save(collision, file_named("svg_io_before_failure.svg").string());
     CHECK(before_failure_tree.ok());
-    const std::size_t preserved_children = collision.children(collision.root()).size();
+    const std::size_t preserved_children =
+        child_ids(collision, collision.root()).size();
     const std::vector<std::string> rejected{
         R"(<svg><path/></svg>)",
         R"(<svg viewBox="0 0 -10 10"/>)",
@@ -420,7 +426,7 @@ int main() {
         const Outcome rejected_status = open(collision, path.string());
         CHECK(!rejected_status.ok());
         CHECK(diagnostic_of(rejected_status).has_value());
-        CHECK(collision.children(collision.root()).size() == preserved_children);
+        CHECK(child_ids(collision, collision.root()).size() == preserved_children);
     }
 
     const std::filesystem::path malformed_path = file_named("svg_io_malformed.svg");

@@ -1,14 +1,21 @@
 #include "FileSystem.hh"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "Event.hh"
+#include "DirectoryReader.hh"
 #include "ParsedSvg.hh"
 #include "Refusal.hh"
 #include "SvgDocument.hh"
@@ -46,9 +53,66 @@ StagedTree staged_tree(const ParsedSvg& parsed) {
     return staged;
 }
 
+std::string utf8_path(const std::filesystem::path& path) {
+    const std::u8string bytes = path.u8string();
+    return std::string{reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+std::size_t directory_rank(DirectoryEntryKind kind) {
+    switch (kind) {
+        case DirectoryEntryKind::Directory: return 0;
+        case DirectoryEntryKind::File: return 1;
+        case DirectoryEntryKind::Other: return 2;
+    }
+    return 2;
+}
+
+class NativeDirectoryReader final : public DirectoryReader {
+public:
+    std::expected<DirectoryView, std::string> read_current() override {
+        std::error_code error;
+        std::filesystem::path current = std::filesystem::current_path(error);
+        if (error) return std::unexpected(std::string{"."});
+        current = std::filesystem::absolute(current, error);
+        if (error) return std::unexpected(std::string{"."});
+
+        const std::string path = utf8_path(current);
+        DirectoryView view{path, {}};
+        std::filesystem::directory_iterator iterator{current, error};
+        if (error) return std::unexpected(path);
+
+        const std::filesystem::directory_iterator end;
+        while (iterator != end) {
+            const std::filesystem::directory_entry& entry = *iterator;
+            std::error_code status_error;
+            const std::filesystem::file_status status = entry.status(status_error);
+
+            const DirectoryEntryKind kind =
+                status_error ? DirectoryEntryKind::Other
+                             : classify_directory_status(status);
+            view.entries.push_back(
+                DirectoryEntryView{utf8_path(entry.path().filename()), kind});
+
+            iterator.increment(error);
+            if (error) return std::unexpected(path);
+        }
+        return view;
+    }
+};
+
+std::unique_ptr<DirectoryReader> make_native_directory_reader() {
+    return std::make_unique<NativeDirectoryReader>();
+}
+
 }  // namespace
 
-FileSystem::FileSystem(Document& document) : document_(document) {}
+FileSystem::FileSystem(Document& document)
+    : document_(document),
+      owned_directory_(make_native_directory_reader()),
+      directory_(*owned_directory_) {}
+
+FileSystem::FileSystem(Document& document, DirectoryReader& directory)
+    : document_(document), directory_(directory) {}
 
 template<>
 Outcome FileSystem::handle<Init>(const Init& intent) {
@@ -116,6 +180,24 @@ Outcome FileSystem::handle<Save>(const Save& intent) {
     // state before it goes with the history that remembered it.
     document_.clear_history(true);
     return happened(Kind::Context, event::Saved{target, document_.element_count()});
+}
+
+template<>
+Outcome FileSystem::handle<ListDirectory>(const ListDirectory&) {
+    std::expected<DirectoryView, std::string> listing = directory_.read_current();
+    if (!listing) {
+        return refused(Kind::View, fault::CannotReadDirectory{std::move(listing.error())});
+    }
+
+    std::stable_sort(
+        listing->entries.begin(), listing->entries.end(),
+        [](const DirectoryEntryView& left, const DirectoryEntryView& right) {
+            const std::size_t left_rank = directory_rank(left.kind);
+            const std::size_t right_rank = directory_rank(right.kind);
+            if (left_rank != right_rank) return left_rank < right_rank;
+            return left.name < right.name;
+        });
+    return viewed(Kind::View, View{std::move(*listing)});
 }
 
 Outcome FileSystem::translate(const FileIntent& intent) {
