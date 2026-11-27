@@ -18,23 +18,31 @@ void check_hidden_entities(BoxFixture& fixture) {
                .ok());
 }
 
+void check_moved_rect(Document& document) {
+    const auto moved = raw_rect(document, "status-rect");
+    CHECK(moved.has_value());
+    if (moved) CHECK(length_value(moved->x) == 55.0F);
+}
+
+void check_label_property(Interpreter& interpreter) {
+    const auto changed = interpreter.entity("status");
+    CHECK(changed.has_value());
+    if (!changed) return;
+    const ir::Property* label = property(*changed, "label");
+    CHECK(label != nullptr);
+    if (label) CHECK(std::get<std::string>(label->value) == "Changed");
+}
+
 void check_geometry_and_labels(BoxFixture& fixture) {
     CHECK(dispatch(fixture.interpreter,
                    ir::SetProperty{ir::EntityRef::named("status"), "x", "55"})
               .ok());
-    const auto moved = raw_rect(fixture.document, "status-rect");
-    CHECK(moved && length_value(moved->x) == 55.0F);
+    check_moved_rect(fixture.document);
     CHECK(dispatch(fixture.interpreter,
                    ir::SetProperty{ir::EntityRef::named("status"), "content",
                                    "Changed"})
               .ok());
-    const auto changed = fixture.interpreter.entity("status");
-    CHECK(changed.has_value());
-    if (changed) {
-        const ir::Property* label = property(*changed, "label");
-        CHECK(label != nullptr);
-        if (label) CHECK(std::get<std::string>(label->value) == "Changed");
-    }
+    check_label_property(fixture.interpreter);
     CHECK(raw_text(fixture.document, "status-label") == "Changed");
 }
 
@@ -65,15 +73,30 @@ void check_sizes_and_motion(BoxFixture& fixture) {
           std::string::npos);
 }
 
+void check_fill_of(Document& document, std::string_view id) {
+    const auto node = raw_node(document, id);
+    CHECK(node.has_value());
+    if (!node) return;
+    CHECK(is_rgb(node->paint_attr.fill, 0, 0, 255));
+}
+
+void check_styled(Document& document) {
+    const auto styled = raw_node(document, "status");
+    CHECK(styled.has_value());
+    if (!styled) return;
+    CHECK(styled->identity_attr.class_ == "boxed");
+    CHECK(styled->paint_attr.opacity == 0.75F);
+    CHECK(length_value(styled->transform_attr.transform.e) == 9.0F);
+    CHECK(length_value(styled->transform_attr.transform.f) == 11.0F);
+}
+
 void check_paint_and_style(BoxFixture& fixture) {
     CHECK(dispatch(fixture.interpreter,
                    ir::SetProperty{ir::EntityRef::named("status"), "fill",
                                    "#0000ff"})
               .ok());
-    const auto group = raw_node(fixture.document, "status");
-    const auto rect = raw_node(fixture.document, "status-rect");
-    CHECK(group && is_rgb(group->paint_attr.fill, 0, 0, 255));
-    CHECK(rect && is_rgb(rect->paint_attr.fill, 0, 0, 255));
+    check_fill_of(fixture.document, "status");
+    check_fill_of(fixture.document, "status-rect");
     CHECK(dispatch(fixture.interpreter,
                    ir::SetProperty{ir::EntityRef::named("status"), "class",
                                    "boxed"})
@@ -86,13 +109,15 @@ void check_paint_and_style(BoxFixture& fixture) {
                    ir::SetProperty{ir::EntityRef::named("status"), "transform",
                                    "translate(9 11)"})
               .ok());
-    const auto styled = raw_node(fixture.document, "status");
-    CHECK(styled.has_value());
-    if (!styled) return;
-    CHECK(styled->identity_attr.class_ == "boxed");
-    CHECK(styled->paint_attr.opacity == 0.75F);
-    CHECK(length_value(styled->transform_attr.transform.e) == 9.0F);
-    CHECK(length_value(styled->transform_attr.transform.f) == 11.0F);
+    check_styled(fixture.document);
+}
+
+void check_unsupported_property(const Result& result) {
+    const auto* failure = std::get_if<ir::Failure>(&result.result);
+    CHECK(failure != nullptr);
+    if (failure == nullptr) return;
+    CHECK(failure->plugin == "svg-editor.box");
+    CHECK(failure->code == "unsupported-property");
 }
 
 void check_refusals(BoxFixture& fixture) {
@@ -100,9 +125,7 @@ void check_refusals(BoxFixture& fixture) {
         fixture.interpreter,
         ir::SetProperty{ir::EntityRef::named("status"), "cx", "1"});
     CHECK(!unsupported.ok());
-    const auto* failure = std::get_if<ir::Failure>(&unsupported.result);
-    CHECK(failure != nullptr && failure->plugin == "svg-editor.box" &&
-          failure->code == "unsupported-property");
+    check_unsupported_property(unsupported);
     const Result ungroup = dispatch(
         fixture.interpreter, ir::Ungroup{ir::EntityRef::named("status")});
     CHECK(!ungroup.ok());

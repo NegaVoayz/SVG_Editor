@@ -40,17 +40,17 @@ bool near(float left, float right) { return std::fabs(left - right) <= 1.0e-5F; 
 
 #define CHECK(condition) check((condition), #condition, __LINE__)
 
-int main() {
-    Document document;
-    document.reset(Unset{}, Unset{});
+namespace {
 
+Id append_group(Document& document) {
     Id layer = no_id;
-    {
-        Transaction edit = document.transaction();
-        layer = edit.append_child(document.root(), group());
-        edit.commit();
-    }
+    Transaction edit = document.transaction();
+    layer = edit.append_child(document.root(), group());
+    edit.commit();
+    return layer;
+}
 
+void check_composition(Document& document, Id layer) {
     CHECK(is_identity(document.transform(layer)));
 
     set_transform(document, layer, translated(user_units(2), user_units(3)));
@@ -70,7 +70,9 @@ int main() {
     CHECK(transform_text(document.transform(layer)) == "translate(3 4)");
     document.redo();
     CHECK(transform_text(document.transform(layer)) == "translate(6 8) scale(2 2)");
+}
 
+Transform written_transform() {
     // A whole list is composed into one matrix, including repeated kinds and a rotate centre.
     Transform written;
     for (const Transform& step :
@@ -78,6 +80,10 @@ int main() {
           skewed_y(-5.0F), rotated(45.0F)}) {
         written = *compose(written, step);
     }
+    return written;
+}
+
+void check_decomposition(Document& document, Id layer, const Transform& written) {
     set_transform(document, layer, written);
     CHECK(!is_identity(document.transform(layer)));
     CHECK(near(document.transform(layer).a, 0.8789602F));
@@ -97,7 +103,9 @@ int main() {
 
     set_transform(document, layer, Transform{});
     CHECK(is_identity(document.transform(layer)));
+}
 
+void check_decomposed_text() {
     // Both decompositions are exact. The shorter rendering wins, so a skew stays a single
     // skew step instead of expanding into a rotate/scale/skew form with the other axis.
     const TransformParts skew_x = decomposed_with_x(skewed_x(15.0F));
@@ -110,7 +118,9 @@ int main() {
     CHECK(decomposed(skewed_y(-5.0F)).skew_axis == SkewAxis::Y);
     CHECK(transform_text(skewed_y(-5.0F)) == "skewY(-5)");
     CHECK(transform_text(skewed_y(15.0F)) == "skewY(15)");
+}
 
+void check_suppression() {
     // Suppression is relative to the matrix scale. A component at a few float ulps is
     // noise and is omitted, while a genuinely small transform remains visible.
     const float one_ulp = std::nextafter(1.0F, 2.0F);
@@ -126,6 +136,19 @@ int main() {
     CHECK(transform_text(translated(user_units(1.0F), user_units(0.000001F))) == "translate(1 0.000001)");
     CHECK(transform_text(rotated(0.0005F)) == "rotate(0.0005)");
     CHECK(svg_text(rotated(0.0005F)).starts_with("rotate("));
+}
+
+}  // namespace
+
+int main() {
+    Document document;
+    document.reset(Unset{}, Unset{});
+    const Id layer = append_group(document);
+    const Transform written = written_transform();
+    check_composition(document, layer);
+    check_decomposition(document, layer, written);
+    check_decomposed_text();
+    check_suppression();
 
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);

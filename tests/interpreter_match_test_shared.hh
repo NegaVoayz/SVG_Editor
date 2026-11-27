@@ -85,26 +85,33 @@ inline std::optional<SVGNode> raw_node(Document& document,
     return svg_node(*payload);
 }
 
-inline std::optional<Shape::Circle> raw_circle(Document& document,
-                                               std::string_view id) {
+inline const Shape* raw_shape(const SVGNode& node) {
+    return std::get_if<Shape>(&node.data);
+}
+
+template<typename Specific>
+inline std::optional<Specific> specific_of(const Shape& shape) {
+    const Specific* specific = std::get_if<Specific>(&shape.specific);
+    return specific == nullptr ? std::nullopt : std::optional<Specific>{*specific};
+}
+
+template<typename Specific>
+inline std::optional<Specific> raw_specific(Document& document,
+                                            std::string_view id) {
     const std::optional<SVGNode> node = raw_node(document, id);
     if (!node) return std::nullopt;
-    const auto* shape = std::get_if<Shape>(&node->data);
-    if (shape == nullptr) return std::nullopt;
-    const auto* circle = std::get_if<Shape::Circle>(&shape->specific);
-    if (circle == nullptr) return std::nullopt;
-    return *circle;
+    const Shape* shape = raw_shape(*node);
+    return shape == nullptr ? std::nullopt : specific_of<Specific>(*shape);
+}
+
+inline std::optional<Shape::Circle> raw_circle(Document& document,
+                                               std::string_view id) {
+    return raw_specific<Shape::Circle>(document, id);
 }
 
 inline std::optional<Shape::Rect> raw_rect(Document& document,
                                            std::string_view id) {
-    const std::optional<SVGNode> node = raw_node(document, id);
-    if (!node) return std::nullopt;
-    const auto* shape = std::get_if<Shape>(&node->data);
-    if (shape == nullptr) return std::nullopt;
-    const auto* rect = std::get_if<Shape::Rect>(&shape->specific);
-    if (rect == nullptr) return std::nullopt;
-    return *rect;
+    return raw_specific<Shape::Rect>(document, id);
 }
 
 inline float length_value(const LengthPercentage& value) {

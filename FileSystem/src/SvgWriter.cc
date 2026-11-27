@@ -175,15 +175,24 @@ SvgNode build_node(const Document& document, Id id) {
         *payload);
 }
 
+bool is_root_canvas(const Document& document, Id id, std::string_view name) {
+    return name == "svg" && id == document.root();
+}
+
+std::string canvas_xmlns(const Container::SVG& canvas) {
+    return canvas.xmlns.empty() ? std::string{Container::SVG::default_xmlns}
+                                : canvas.xmlns;
+}
+
 SvgNode build_element(const Document& document, Id id, const SVGNode& element) {
     const std::string_view name = element_name(element);
     SvgNode out = SvgNode::element(std::string{name});
 
-    if (name == "svg" && id == document.root()) {
+    if (is_root_canvas(document, id, name)) {
         const Container& container = std::get<Container>(element.data);
         const Container::SVG& canvas = std::get<Container::SVG>(container.specific);
         out.add_attribute(std::string{svg_fields::xmlns_field.name},
-                          canvas.xmlns.empty() ? std::string{Container::SVG::default_xmlns} : canvas.xmlns);
+                          canvas_xmlns(canvas));
     }
 
     append_fields(out, element.identity_attr, svg_fields::identity_fields);
@@ -195,18 +204,32 @@ SvgNode build_element(const Document& document, Id id, const SVGNode& element) {
     return out;
 }
 
+bool is_svg_container(const SVGNode& element) {
+    return std::holds_alternative<Container>(element.data) &&
+           std::holds_alternative<Container::SVG>(
+               std::get<Container>(element.data).specific);
+}
+
+const SVGNode& svg_element(const std::optional<Node>& payload) {
+    if (!payload || !std::holds_alternative<SVGNode>(*payload)) {
+        throw std::logic_error(
+            "write_svg: the document root is not an SVG element");
+    }
+    return std::get<SVGNode>(*payload);
+}
+
+const SVGNode& svg_container(const SVGNode& root) {
+    if (!is_svg_container(root)) {
+        throw std::logic_error("write_svg: the document root is not <svg>");
+    }
+    return root;
+}
+
 }  // namespace
 
 std::string write_svg(const Document& document) {
     if (!document.has_document()) throw std::logic_error("write_svg: the document has no root");
     const std::optional<Node> root_payload = document.node(document.root());
-    if (!root_payload || !std::holds_alternative<SVGNode>(*root_payload)) {
-        throw std::logic_error("write_svg: the document root is not an SVG element");
-    }
-    const SVGNode& root = std::get<SVGNode>(*root_payload);
-    if (!std::holds_alternative<Container>(root.data) ||
-        !std::holds_alternative<Container::SVG>(std::get<Container>(root.data).specific)) {
-        throw std::logic_error("write_svg: the document root is not <svg>");
-    }
+    const SVGNode& root = svg_container(svg_element(root_payload));
     return file_system_detail::svg_document(build_element(document, document.root(), root));
 }

@@ -61,12 +61,15 @@ inline bool valid_type_id(std::string_view id) {
     return id.find_first_of(" \t\r\n") == std::string_view::npos;
 }
 
+inline bool valid_property_name(std::string_view name) {
+    return !name.empty() && name.find_first_of(" \t\r\n") == std::string::npos;
+}
+
 inline std::optional<std::string> property_schema_problem(
     const TypeDescriptor& descriptor,
     std::unordered_set<std::string_view>& names,
     const PropertySchema& property) {
-    if (property.name.empty() ||
-        property.name.find_first_of(" \t\r\n") != std::string::npos) {
+    if (!valid_property_name(property.name)) {
         return "invalid property name in " + descriptor.id;
     }
     if (!names.insert(property.name).second) {
@@ -120,30 +123,51 @@ inline std::optional<std::string> declared_property_problem(
     return std::nullopt;
 }
 
+inline std::unordered_map<std::string_view, ValueKind> property_schema(
+    const TypeDescriptor& descriptor) {
+    std::unordered_map<std::string_view, ValueKind> schema;
+    schema.reserve(descriptor.properties.size());
+    for (const PropertySchema& property : descriptor.properties) {
+        schema.emplace(property.name, property.kind);
+    }
+    return schema;
+}
+
+inline std::optional<std::string> entity_property_problem(
+    const Entity& entity,
+    const std::unordered_map<std::string_view, ValueKind>& schema,
+    std::unordered_set<std::string_view>& names, const Property& property) {
+    if (!names.insert(property.name).second) {
+        return "entity '" + entity.id + "' repeats property '" +
+               property.name + "'";
+    }
+    return declared_property_problem(entity, schema, property);
+}
+
+inline std::optional<std::string> properties_problem(
+    const Entity& entity,
+    const std::unordered_map<std::string_view, ValueKind>& schema,
+    std::unordered_set<std::string_view>& names) {
+    for (const Property& property : entity.properties) {
+        if (std::optional<std::string> problem =
+                entity_property_problem(entity, schema, names, property)) {
+            return problem;
+        }
+    }
+    return std::nullopt;
+}
+
 inline std::optional<std::string> validate_entity(
     const TypeDescriptor& descriptor, const Entity& entity) {
     if (entity.type != descriptor.id) {
         return "entity '" + entity.id + "' has type " + entity.type +
                ", expected " + descriptor.id;
     }
-    std::unordered_map<std::string_view, ValueKind> schema;
-    schema.reserve(descriptor.properties.size());
-    for (const PropertySchema& property : descriptor.properties) {
-        schema.emplace(property.name, property.kind);
-    }
+    const std::unordered_map<std::string_view, ValueKind> schema =
+        property_schema(descriptor);
     std::unordered_set<std::string_view> names;
     names.reserve(entity.properties.size());
-    for (const Property& property : entity.properties) {
-        if (!names.insert(property.name).second) {
-            return "entity '" + entity.id + "' repeats property '" +
-                   property.name + "'";
-        }
-        if (std::optional<std::string> problem =
-                declared_property_problem(entity, schema, property)) {
-            return problem;
-        }
-    }
-    return std::nullopt;
+    return properties_problem(entity, schema, names);
 }
 
 }  // namespace svg_editor::ir

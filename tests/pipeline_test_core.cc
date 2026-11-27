@@ -146,32 +146,66 @@ void test_root_tree(Pipeline& pipeline) {
     }
 }
 
+void check_subtree_layer(const Outcome& inside_layer, const Document& document) {
+    CHECK(std::holds_alternative<TreeView>(inside_layer.view()));
+    if (!std::holds_alternative<TreeView>(inside_layer.view())) return;
+    const std::vector<TreeRow>& rows =
+        std::get<TreeView>(inside_layer.view()).rows;
+    CHECK(rows.size() == 2);
+    CHECK(rows[0].node == document.find("layer"));
+    CHECK(rows[0].depth == 0);
+}
+
+void check_box_geometry(const std::optional<Shape::Rect>& geometry) {
+    CHECK(geometry.has_value());
+    if (!geometry) return;
+    CHECK(to_text(geometry->x) == "5");
+    CHECK(to_text(geometry->w) == "10");
+}
+
+void check_box_fill(const std::optional<Color>& fill) {
+    CHECK(fill.has_value());
+    if (!fill) return;
+    CHECK(std::holds_alternative<Color::RGB>(fill->specific));
+}
+
+void check_box_row(const std::optional<ElementShape>& box_row) {
+    CHECK(box_row.has_value());
+    if (!box_row) return;
+    check_box_geometry(rect_of(*box_row));
+    check_box_fill(fill_of(*box_row));
+}
+
 void test_subtree_tree(Pipeline& pipeline) {
     // and a subtree view is rooted where it was asked to be
     const Outcome inside_layer = show_tree(pipeline.planner, SvgIdRef{"layer"});
     CHECK(inside_layer.ok());
-    if (std::holds_alternative<TreeView>(inside_layer.view())) {
-        const std::vector<TreeRow>& rows = std::get<TreeView>(inside_layer.view()).rows;
-        CHECK(rows.size() == 2);
-        CHECK(rows[0].node == pipeline.document.find("layer"));
-        CHECK(rows[0].depth == 0);
-    }
+    check_subtree_layer(inside_layer, pipeline.document);
     CHECK(!show_tree(pipeline.planner, SvgIdRef{"nothing"}).ok());
 
     const Outcome tree = show_tree(pipeline.planner, RootRef{});
-    const std::optional<ElementShape> box_row = node_in(tree, "box");
-    CHECK(box_row.has_value());
-    if (box_row) {
-        const std::optional<Shape::Rect> geometry = rect_of(*box_row);
-        CHECK(geometry.has_value());
-        if (geometry) {
-            CHECK(to_text(geometry->x) == "5");
-            CHECK(to_text(geometry->w) == "10");
-        }
-        const std::optional<Color> fill = fill_of(*box_row);
-        CHECK(fill.has_value());
-        if (fill) CHECK(std::holds_alternative<Color::RGB>(fill->specific));
-    }
+    check_box_row(node_in(tree, "box"));
+}
+
+void check_created_original(const std::optional<event::EditEvent>& original) {
+    CHECK(original.has_value());
+    if (original) CHECK(std::holds_alternative<event::Created>(*original));
+}
+
+void check_undone_create(const Outcome& undo_create,
+                         const std::optional<Id>& box_before_undo) {
+    CHECK(happened_with<event::Undone>(undo_create));
+    if (!box_before_undo || !happened_with<event::Undone>(undo_create)) return;
+    const event::Undone& undone = std::get<event::Undone>(undo_create.event());
+    CHECK(kind_of(undone.touched, *box_before_undo) == TouchedKind::Remove);
+    check_created_original(undone.original);
+}
+
+void check_redone_create(const Outcome& redo_create) {
+    CHECK(happened_with<event::Redone>(redo_create));
+    if (!happened_with<event::Redone>(redo_create)) return;
+    const event::Redone& redone = std::get<event::Redone>(redo_create.event());
+    check_created_original(redone.original);
 }
 
 void test_undo_redo_created(Pipeline& pipeline) {
@@ -183,24 +217,13 @@ void test_undo_redo_created(Pipeline& pipeline) {
     const std::optional<Id> box_before_undo = pipeline.document.find("box");
     const Outcome undo_create = pipeline.planner.dispatch(Undo{});
     CHECK(undo_create.ok());
-    CHECK(happened_with<event::Undone>(undo_create));
-    if (box_before_undo && happened_with<event::Undone>(undo_create)) {
-        const event::Undone& undone = std::get<event::Undone>(undo_create.event());
-        CHECK(kind_of(undone.touched, *box_before_undo) == TouchedKind::Remove);
-        CHECK(undone.original.has_value());
-        if (undone.original) CHECK(std::holds_alternative<event::Created>(*undone.original));
-    }
+    check_undone_create(undo_create, box_before_undo);
     CHECK(pipeline.document.find("box") == std::nullopt);
     CHECK(child_ids(pipeline.document, pipeline.document.root()).size() == 1);
 
     const Outcome redo_create = pipeline.planner.dispatch(Redo{});
     CHECK(redo_create.ok());
-    CHECK(happened_with<event::Redone>(redo_create));
-    if (happened_with<event::Redone>(redo_create)) {
-        const event::Redone& redone = std::get<event::Redone>(redo_create.event());
-        CHECK(redone.original.has_value());
-        if (redone.original) CHECK(std::holds_alternative<event::Created>(*redone.original));
-    }
+    check_redone_create(redo_create);
     CHECK(pipeline.document.find("layer").has_value());
     CHECK(pipeline.document.find("box").has_value());
     CHECK(child_ids(pipeline.document, pipeline.document.root()).size() == 2);

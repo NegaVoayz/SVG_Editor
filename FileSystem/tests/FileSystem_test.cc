@@ -59,7 +59,9 @@ const DirectoryView* directory_view_of(const Outcome& outcome) {
 
 #define CHECK(condition) check((condition), #condition, __LINE__)
 
-int main() {
+namespace {
+
+void check_directory_status_classification() {
     CHECK(classify_directory_status(
               std::filesystem::file_status{std::filesystem::file_type::directory}) ==
           DirectoryEntryKind::Directory);
@@ -72,7 +74,9 @@ int main() {
     CHECK(classify_directory_status(
               std::filesystem::file_status{std::filesystem::file_type::not_found}) ==
           DirectoryEntryKind::Other);
+}
 
+void check_svg_serialization() {
     SvgNode root = SvgNode::element("svg");
     root.add_attribute("width", "10\"");
 
@@ -93,21 +97,10 @@ int main() {
                                  "  </g>\n"
                                  "</svg>";
     CHECK(file_system_detail::svg_document(root) == expected);
+}
 
-    const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / "svg_editor_file_system";
-    std::filesystem::create_directories(directory);
-    const std::filesystem::path source = directory / "source.svg";
-    const std::filesystem::path explicit_target = directory / "explicit.svg";
-    CHECK(write_text(source, R"(<svg><g id="kept"/></svg>)"));
-
+void check_fake_directory_listing() {
     Document document;
-    FileSystem file_system{document};
-    CHECK(file_system.translate(Init{}).ok());
-    const Outcome no_source = file_system.translate(Save{std::nullopt});
-    CHECK(!no_source.ok());
-    CHECK(std::holds_alternative<fault::MissingSourcePath>(no_source.refusal()));
-
     FakeDirectoryReader fake_reader{DirectoryView{
         "C:/work",
         {{"z-last", DirectoryEntryKind::Other},
@@ -135,7 +128,10 @@ int main() {
         CHECK(fake_view->entries[4].name == "z-last");
         CHECK(fake_view->entries[4].kind == DirectoryEntryKind::Other);
     }
+}
 
+void check_empty_and_failed_directory_listings() {
+    Document document;
     FakeDirectoryReader empty_reader{DirectoryView{"C:/empty", {}}};
     FileSystem empty_files{document, empty_reader};
     const Outcome empty_listing = empty_files.translate(ListDirectory{});
@@ -154,7 +150,13 @@ int main() {
         CHECK(std::get<fault::CannotReadDirectory>(failed_listing.refusal()).path ==
               "C:/denied");
     }
+}
 
+void check_read_and_save_lifecycle(const std::filesystem::path& source,
+                                   const std::filesystem::path& explicit_target) {
+    Document document;
+    FileSystem file_system{document};
+    CHECK(file_system.translate(Init{}).ok());
     const Outcome opened = file_system.translate(Read{source.string()});
     CHECK(opened.ok());
     CHECK(document.find("kept").has_value());
@@ -176,12 +178,28 @@ int main() {
         CHECK(bytes.find("after-explicit-save") != std::string::npos);
     }
 
-    const std::filesystem::path invalid = directory / "invalid.svg";
+    const std::filesystem::path invalid =
+        explicit_target.parent_path() / "invalid.svg";
     CHECK(write_text(invalid, "<svg>"));
     CHECK(!file_system.translate(Read{invalid.string()}).ok());
     CHECK(document.find("after-explicit-save").has_value());
     CHECK(file_system.translate(Save{std::nullopt}).ok());
+}
 
+void check_native_empty_listing(FileSystem& native_files,
+                                const std::filesystem::path& native_empty,
+                                const std::filesystem::path& previous_directory) {
+    std::filesystem::current_path(native_empty);
+    const Outcome native_empty_listing = native_files.translate(ListDirectory{});
+    std::filesystem::current_path(previous_directory);
+    const auto* native_empty_view = directory_view_of(native_empty_listing);
+    CHECK(native_empty_view != nullptr);
+    if (native_empty_view != nullptr) {
+        CHECK(native_empty_view->entries.empty());
+    }
+}
+
+void check_native_directory_listing(const std::filesystem::path& directory) {
     const std::filesystem::path native_directory = directory / "native-listing";
     const std::filesystem::path native_empty = directory / "native-empty";
     std::filesystem::create_directories(native_directory / "alpha");
@@ -213,16 +231,37 @@ int main() {
         CHECK(native_view->entries[3].kind == DirectoryEntryKind::File);
     }
 
-    std::filesystem::current_path(native_empty);
-    const Outcome native_empty_listing = native_files.translate(ListDirectory{});
-    std::filesystem::current_path(previous_directory);
-    const auto* native_empty_view = directory_view_of(native_empty_listing);
-    CHECK(native_empty_view != nullptr);
-    if (native_empty_view != nullptr) {
-        CHECK(native_empty_view->entries.empty());
-    }
+    check_native_empty_listing(native_files, native_empty, previous_directory);
+}
 
+void check_initialization_guard() {
+    Document document;
+    FileSystem file_system{document};
+    CHECK(file_system.translate(Init{}).ok());
+    const Outcome no_source = file_system.translate(Save{std::nullopt});
+    CHECK(!no_source.ok());
+    CHECK(std::holds_alternative<fault::MissingSourcePath>(no_source.refusal()));
     CHECK(file_system.translate(Init{}).ok());
     CHECK(!file_system.translate(Save{std::nullopt}).ok());
+}
+
+}  // namespace
+
+int main() {
+    check_directory_status_classification();
+    check_svg_serialization();
+    check_fake_directory_listing();
+    check_empty_and_failed_directory_listings();
+
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / "svg_editor_file_system";
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path source = directory / "source.svg";
+    const std::filesystem::path explicit_target = directory / "explicit.svg";
+    CHECK(write_text(source, R"(<svg><g id="kept"/></svg>)"));
+
+    check_read_and_save_lifecycle(source, explicit_target);
+    check_native_directory_listing(directory);
+    check_initialization_guard();
     return failures == 0 ? 0 : 1;
 }

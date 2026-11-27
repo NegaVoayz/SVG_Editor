@@ -4,22 +4,33 @@ namespace match_test {
 
 namespace {
 
+void check_head_radius_value(Document& document) {
+    const auto head = raw_circle(document, "m-head");
+    CHECK(head.has_value());
+    if (head) CHECK(length_value(head->r) == 2.0F);
+}
+
+void check_body_size(Document& document) {
+    const auto body = raw_rect(document, "m-body");
+    CHECK(body.has_value());
+    if (!body) return;
+    CHECK(length_value(body->y) == -5.0F);
+    CHECK(length_value(body->h) == 5.0F);
+}
+
 void check_resize_properties(MatchFixture& fixture) {
     const Result radius = dispatch(
         fixture.interpreter,
         ir::SetProperty{ir::EntityRef::named("m"), "head-radius", "2"});
     CHECK(radius.ok());
     CHECK(report_summary(radius) == "match#m updated: head-radius=2");
-    const auto head = raw_circle(fixture.document, "m-head");
-    CHECK(head && length_value(head->r) == 2.0F);
+    check_head_radius_value(fixture.document);
     const Result length = dispatch(
         fixture.interpreter,
         ir::SetProperty{ir::EntityRef::named("m"), "body-length", "5"});
     CHECK(length.ok());
     CHECK(report_summary(length) == "match#m updated: body-length=5");
-    const auto body = raw_rect(fixture.document, "m-body");
-    CHECK(body && length_value(body->y) == -5.0F &&
-          length_value(body->h) == 5.0F);
+    check_body_size(fixture.document);
 }
 
 void check_style(MatchFixture& fixture) {

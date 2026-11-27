@@ -21,23 +21,26 @@ void test_create_shapes(Pipeline& pipeline) {
     CHECK(pipeline.planner.dispatch(CreateText{"title", units(20), units(40), "hello world"}).ok());
 }
 
+void check_plain_text(const std::optional<Node>& content) {
+    CHECK(content.has_value());
+    if (!content) return;
+    CHECK(std::holds_alternative<PlainText>(*content));
+    if (std::holds_alternative<PlainText>(*content)) {
+        CHECK(std::get<PlainText>(*content).content == "hello world");
+    }
+}
+
+void check_text_content(const std::vector<Id>& inside, Document& document) {
+    CHECK(inside.size() == 1);
+    if (inside.size() != 1) return;
+    check_plain_text(document.node(inside.front()));
+}
+
 void test_created_text_content(Pipeline& pipeline) {
     const std::optional<Id> title = pipeline.document.find("title");
     CHECK(title.has_value());
-    if (title) {
-        const std::vector<Id> inside = child_ids(pipeline.document, *title);
-        CHECK(inside.size() == 1);
-        if (inside.size() == 1) {
-            const std::optional<Node> content = pipeline.document.node(inside.front());
-            CHECK(content.has_value());
-            if (content) {
-                CHECK(std::holds_alternative<PlainText>(*content));
-                if (std::holds_alternative<PlainText>(*content)) {
-                    CHECK(std::get<PlainText>(*content).content == "hello world");
-                }
-            }
-        }
-    }
+    if (!title) return;
+    check_text_content(child_ids(pipeline.document, *title), pipeline.document);
 }
 
 void test_line_and_ellipse(Pipeline& pipeline) {
@@ -60,39 +63,44 @@ void test_line_and_ellipse(Pipeline& pipeline) {
     CHECK(pipeline.document.find("oval").has_value());
 }
 
+void check_identity(const std::optional<Transform>& transform) {
+    CHECK(transform.has_value());
+    if (transform) CHECK(is_identity(*transform));
+}
+
+void check_scale_event(const Outcome& first_scale) {
+    CHECK(happened_with<event::Scaled>(first_scale));
+    if (!happened_with<event::Scaled>(first_scale)) return;
+    const event::Scaled& result = std::get<event::Scaled>(first_scale.event());
+    CHECK(result.mode == EditMode::Cascade);
+    CHECK(result.nodes >= 1);
+}
+
+void check_scaled_box(const Outcome& after_scale) {
+    const std::optional<ElementShape> grown_box = node_in(after_scale, "box");
+    CHECK(grown_box.has_value());
+    if (!grown_box) return;
+    const std::optional<Shape::Rect> geometry = rect_of(*grown_box);
+    CHECK(geometry.has_value());
+    if (!geometry) return;
+    CHECK(to_text(geometry->w) == "20");
+    CHECK(to_text(geometry->h) == "20");
+}
+
 void test_container_scale(Pipeline& pipeline) {
     // A container's default scale cascades into its descendants' params and leaves the
     // container's transform alone.
     const Outcome first_scale = pipeline.planner.dispatch(ScaleBy{SvgIdRef{"layer"}, 2.0F});
     CHECK(first_scale.ok());
-    if (happened_with<event::Scaled>(first_scale)) {
-        const event::Scaled& result = std::get<event::Scaled>(first_scale.event());
-        CHECK(result.mode == EditMode::Cascade);
-        CHECK(result.nodes >= 1);
-    }
+    check_scale_event(first_scale);
     const Outcome after_scale = show_tree(pipeline.planner, RootRef{});
-    const std::optional<ElementShape> grown_layer = node_in(after_scale, "layer");
-    CHECK(grown_layer.has_value());
-    const std::optional<Transform> grown_layer_transform = transform_in(after_scale, "layer");
-    CHECK(grown_layer_transform && is_identity(*grown_layer_transform));
-    const std::optional<ElementShape> grown_box = node_in(after_scale, "box");
-    CHECK(grown_box.has_value());
-    if (grown_box) {
-        const std::optional<Shape::Rect> geometry = rect_of(*grown_box);
-        CHECK(geometry.has_value());
-        if (geometry) {
-            CHECK(to_text(geometry->w) == "20");
-            CHECK(to_text(geometry->h) == "20");
-        }
-    }
+    CHECK(node_in(after_scale, "layer").has_value());
+    check_identity(transform_in(after_scale, "layer"));
+    check_scaled_box(after_scale);
     CHECK(pipeline.planner.dispatch(Undo{}).ok());
-    {
-        const Outcome back = show_tree(pipeline.planner, RootRef{});
-        const std::optional<ElementShape> plain_layer = node_in(back, "layer");
-        CHECK(plain_layer.has_value());
-        const std::optional<Transform> plain_layer_transform = transform_in(back, "layer");
-        CHECK(plain_layer_transform && is_identity(*plain_layer_transform));
-    }
+    const Outcome back = show_tree(pipeline.planner, RootRef{});
+    CHECK(node_in(back, "layer").has_value());
+    check_identity(transform_in(back, "layer"));
 }
 
 void test_leaf_scale(Pipeline& pipeline) {

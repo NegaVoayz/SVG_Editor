@@ -35,21 +35,46 @@ void test_canvas_checkpoint(Pipeline& pipeline) {
     }
 }
 
+const SVGNode* element_of(const std::optional<Node>& payload) {
+    return payload ? std::get_if<SVGNode>(&*payload) : nullptr;
+}
+
+const Container* container_of(const SVGNode* element) {
+    return element ? std::get_if<Container>(&element->data) : nullptr;
+}
+
+const Container::SVG* svg_of(const Container* container) {
+    return container ? std::get_if<Container::SVG>(&container->specific)
+                     : nullptr;
+}
+
+std::optional<Container::SVG> canvas_of(const Pipeline& pipeline) {
+    const std::optional<Node> root =
+        pipeline.document.node(pipeline.document.root());
+    const SVGNode* element = element_of(root);
+    const Container* container = container_of(element);
+    const Container::SVG* canvas = svg_of(container);
+    return canvas == nullptr ? std::nullopt
+                             : std::optional<Container::SVG>{*canvas};
+}
+
+void check_canvas_size(const Container::SVG& canvas, std::string_view width_text,
+                       std::string_view height_text) {
+    const std::optional<LengthPercentage> width =
+        present_length_percentage(canvas.width);
+    const std::optional<LengthPercentage> height =
+        present_length_percentage(canvas.height);
+    CHECK(width.has_value());
+    CHECK(height.has_value());
+    if (width) CHECK(to_text(*width) == width_text);
+    if (height) CHECK(to_text(*height) == height_text);
+}
+
 void test_canvas_payload(Pipeline& pipeline) {
-    const std::optional<Node> root_payload = pipeline.document.node(pipeline.document.root());
-    CHECK(root_payload.has_value());
-    if (root_payload && std::holds_alternative<SVGNode>(*root_payload)) {
-        const Container& container = std::get<Container>(std::get<SVGNode>(*root_payload).data);
-        CHECK(std::holds_alternative<Container::SVG>(container.specific));
-        if (std::holds_alternative<Container::SVG>(container.specific)) {
-            const Container::SVG& canvas = std::get<Container::SVG>(container.specific);
-            const std::optional<LengthPercentage> width = present_length_percentage(canvas.width);
-            const std::optional<LengthPercentage> height = present_length_percentage(canvas.height);
-            CHECK(width.has_value() && height.has_value());
-            if (width) CHECK(to_text(*width) == "1024");
-            if (height) CHECK(to_text(*height) == "600");
-        }
-    }
+    const std::optional<Container::SVG> canvas = canvas_of(pipeline);
+    CHECK(canvas.has_value());
+    if (!canvas) return;
+    check_canvas_size(*canvas, "1024", "600");
 }
 
 void test_save(Pipeline& pipeline) {
@@ -97,15 +122,10 @@ void test_reinitialize(Pipeline& pipeline) {
     CHECK(pipeline.document.depth() == 0);
     CHECK(!pipeline.document.can_undo());
     CHECK(pipeline.document.undo_barred_by_io());
-    if (const std::optional<Node> payload = pipeline.document.node(pipeline.document.root())) {
-        const Container& container = std::get<Container>(std::get<SVGNode>(*payload).data);
-        const Container::SVG& canvas = std::get<Container::SVG>(container.specific);
-        const std::optional<LengthPercentage> width = present_length_percentage(canvas.width);
-        const std::optional<LengthPercentage> height = present_length_percentage(canvas.height);
-        CHECK(width.has_value() && height.has_value());
-        if (width) CHECK(to_text(*width) == "400");
-        if (height) CHECK(to_text(*height) == "600");  // the side left out
-    }
+    const std::optional<Container::SVG> canvas = canvas_of(pipeline);
+    CHECK(canvas.has_value());
+    if (!canvas) return;
+    check_canvas_size(*canvas, "400", "600");  // the side left out
 }
 
 void test_top_level_ungroup(Pipeline& pipeline) {

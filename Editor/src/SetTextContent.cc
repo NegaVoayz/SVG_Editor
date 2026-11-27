@@ -53,16 +53,16 @@ Outcome replace_text_children(Transaction& document, Id node,
                     event::ContentSet{name_of(document, node), value});
 }
 
+bool holds_text(const std::optional<Node>& payload) {
+    return payload && std::holds_alternative<SVGNode>(*payload) &&
+           std::holds_alternative<Text>(std::get<SVGNode>(*payload).data);
+}
+
 Outcome text_parent_result(Transaction& document, Id node,
                            const std::string& value,
                            std::string_view attribute) {
     const std::optional<Node> payload = document.node(node);
-    if (!payload || !std::holds_alternative<SVGNode>(*payload)) {
-        return refused(Kind::Change,
-                       fault::UnknownAttribute{std::string{attribute}});
-    }
-    const SVGNode& element = std::get<SVGNode>(*payload);
-    if (!std::holds_alternative<Text>(element.data)) {
+    if (!holds_text(payload)) {
         return refused(Kind::Change,
                        fault::UnknownAttribute{std::string{attribute}});
     }

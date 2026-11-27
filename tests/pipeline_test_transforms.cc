@@ -40,22 +40,27 @@ void run_turned_default_move(Pipeline& pipeline) {
     }
 }
 
-void check_turned_default_tree(Pipeline& pipeline) {
-    const Outcome after = show_tree(pipeline.planner, RootRef{});
-    const std::optional<Transform> transform = transform_in(after, "turned");
+void check_turned_transform(const std::optional<Transform>& transform) {
     CHECK(transform.has_value());
     if (transform) {
         CHECK(transform_text(*transform) == "translate(10 0) rotate(90)");
     }
-    const std::optional<ElementShape> child = node_in(after, "under-turned");
+}
+
+void check_under_turned(const std::optional<ElementShape>& child) {
     CHECK(child.has_value());
     if (!child) return;
     const std::optional<Shape::Rect> geometry = rect_of(*child);
     CHECK(geometry.has_value());
-    if (geometry) {
-        CHECK(to_text(geometry->x) == "0");
-        CHECK(to_text(geometry->y) == "0");
-    }
+    if (!geometry) return;
+    CHECK(to_text(geometry->x) == "0");
+    CHECK(to_text(geometry->y) == "0");
+}
+
+void check_turned_default_tree(Pipeline& pipeline) {
+    const Outcome after = show_tree(pipeline.planner, RootRef{});
+    check_turned_transform(transform_in(after, "turned"));
+    check_under_turned(node_in(after, "under-turned"));
 }
 
 void run_turned_params_move(Pipeline& pipeline) {

@@ -142,14 +142,24 @@ std::vector<std::string_view> attribute_names(const Fields& fields) {
     return names;
 }
 
+inline bool name_repeats(const std::vector<std::string_view>& names,
+                         std::size_t left) {
+    for (std::size_t right = left + 1; right < names.size(); ++right) {
+        if (names[left] == names[right]) return true;
+    }
+    return false;
+}
+
+inline bool empty_or_repeated(const std::vector<std::string_view>& names,
+                              std::size_t left) {
+    return names[left].empty() || name_repeats(names, left);
+}
+
 template<typename Fields>
 bool has_unique_attribute_names(const Fields& fields) {
     const std::vector<std::string_view> names = attribute_names(fields);
     for (std::size_t left = 0; left < names.size(); ++left) {
-        if (names[left].empty()) return false;
-        for (std::size_t right = left + 1; right < names.size(); ++right) {
-            if (names[left] == names[right]) return false;
-        }
+        if (empty_or_repeated(names, left)) return false;
     }
     return true;
 }

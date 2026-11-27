@@ -41,11 +41,14 @@ std::optional<Refusal> view_box_problem(const Container::ViewBox& box) {
     return std::nullopt;
 }
 
+bool valid_opacity(float value) {
+    return std::isfinite(value) && 0.0F <= value && value <= 1.0F;
+}
+
 std::optional<Refusal> opacity_problem(float value) {
-    if (!std::isfinite(value) || value < 0.0F || value > 1.0F) {
-        return fault::OpacityOutOfRange{value};
-    }
-    return std::nullopt;
+    return valid_opacity(value)
+               ? std::nullopt
+               : std::optional<Refusal>{fault::OpacityOutOfRange{value}};
 }
 
 std::string attribute_value_text(const LengthPercentage& value) {

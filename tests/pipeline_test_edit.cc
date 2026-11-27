@@ -73,46 +73,51 @@ void test_duplicate_ids(Pipeline& pipeline) {
     CHECK(pipeline.planner.dispatch(AddTo{SvgIdRef{"layer"}, SvgIdRef{"box"}}).ok());
 }
 
+void check_cascade_event(const Outcome& first_cascade) {
+    CHECK(happened_with<event::Moved>(first_cascade));
+    if (!happened_with<event::Moved>(first_cascade)) return;
+    const event::Moved& result = std::get<event::Moved>(first_cascade.event());
+    CHECK(result.mode == EditMode::Cascade);
+    CHECK(result.nodes == 1);
+}
+
+void check_identity_transform(const std::optional<Transform>& transform) {
+    CHECK(transform.has_value());
+    if (transform) CHECK(is_identity(*transform));
+}
+
+void check_rect_position(const std::optional<Shape::Rect>& geometry,
+                         std::string_view x, std::string_view y) {
+    CHECK(geometry.has_value());
+    if (!geometry) return;
+    CHECK(to_text(geometry->x) == x);
+    CHECK(to_text(geometry->y) == y);
+}
+
+void check_box_at(const Outcome& tree, std::string_view id, std::string_view x,
+                  std::string_view y) {
+    const std::optional<ElementShape> row = node_in(tree, id);
+    CHECK(row.has_value());
+    if (!row) return;
+    check_rect_position(rect_of(*row), x, y);
+}
+
 void test_cascade_move(Pipeline& pipeline) {
     // A container's default is cascade: its own transform is untouched and untransformed
     // descendants have their params changed.
     const Outcome first_cascade = pipeline.planner.dispatch(Move{SvgIdRef{"layer"}, units(3), units(4)});
     CHECK(first_cascade.ok());
-    if (happened_with<event::Moved>(first_cascade)) {
-        const event::Moved& result = std::get<event::Moved>(first_cascade.event());
-        CHECK(result.mode == EditMode::Cascade);
-        CHECK(result.nodes == 1);
-    }
+    check_cascade_event(first_cascade);
     CHECK(pipeline.planner.dispatch(Move{SvgIdRef{"layer"}, units(1), units(1)}).ok());
     const Outcome after_moves = show_tree(pipeline.planner, RootRef{});
-    const std::optional<ElementShape> moved_layer = node_in(after_moves, "layer");
-    CHECK(moved_layer.has_value());
-    const std::optional<Transform> moved_layer_transform = transform_in(after_moves, "layer");
-    CHECK(moved_layer_transform && is_identity(*moved_layer_transform));
-    const std::optional<ElementShape> moved_box = node_in(after_moves, "box");
-    CHECK(moved_box.has_value());
-    if (moved_box) {
-        const std::optional<Shape::Rect> geometry = rect_of(*moved_box);
-        CHECK(geometry.has_value());
-        if (geometry) {
-            CHECK(to_text(geometry->x) == "4");
-            CHECK(to_text(geometry->y) == "5");
-        }
-    }
+    CHECK(node_in(after_moves, "layer").has_value());
+    check_identity_transform(transform_in(after_moves, "layer"));
+    check_box_at(after_moves, "box", "4", "5");
 
     CHECK(pipeline.planner.dispatch(Undo{}).ok());
     CHECK(pipeline.planner.dispatch(Undo{}).ok());
     const Outcome after_both = show_tree(pipeline.planner, RootRef{});
-    const std::optional<ElementShape> never_moved = node_in(after_both, "box");
-    CHECK(never_moved.has_value());
-    if (never_moved) {
-        const std::optional<Shape::Rect> geometry = rect_of(*never_moved);
-        CHECK(geometry.has_value());
-        if (geometry) {
-            CHECK(to_text(geometry->x) == "0");
-            CHECK(to_text(geometry->y) == "0");
-        }
-    }
+    check_box_at(after_both, "box", "0", "0");
 }
 
 void test_leaf_transform(Pipeline& pipeline) {

@@ -2,7 +2,9 @@
 
 namespace interpreter_test {
 
-void check_directory() {
+namespace {
+
+void check_successful_directory() {
     Document document;
     Editor editor{document};
     FakeDirectoryReader reader{DirectoryView{
@@ -23,7 +25,11 @@ void check_directory() {
         CHECK(directory->path == "C:/work");
         CHECK(directory->entries.size() == 3);
     }
+}
 
+void check_failed_directory() {
+    Document document;
+    Editor editor{document};
     FakeDirectoryReader failed_reader{
         std::unexpected(std::string{"C:/denied"})};
     FileSystem failed_files{document, failed_reader};
@@ -34,6 +40,13 @@ void check_directory() {
     const auto* value = std::get_if<ir::Failure>(&failure.result);
     CHECK(value != nullptr &&
           value->message == "cannot read directory: C:/denied");
+}
+
+}  // namespace
+
+void check_directory() {
+    check_successful_directory();
+    check_failed_directory();
 }
 
 void check_registration() {

@@ -25,26 +25,39 @@ bool inside(const Transaction& transaction, Id candidate, Id ancestor) {
     return false;
 }
 
+bool is_element(const std::optional<Node>& payload) {
+    return payload && std::holds_alternative<SVGNode>(*payload);
+}
+
+std::optional<std::string> element_id(const std::optional<Node>& payload) {
+    if (!is_element(payload)) return std::nullopt;
+    const std::string& id = std::get<SVGNode>(*payload).identity_attr.id;
+    return id.empty() ? std::nullopt : std::optional<std::string>{id};
+}
+
 // The name a top-level-container error should use: the root's SVG id when a parsed
 // document gave it one, and the root reference otherwise.
 std::string top_level_name(const Transaction& transaction) {
-    const std::optional<Node> payload = transaction.node(transaction.root());
-    if (payload && std::holds_alternative<SVGNode>(*payload)) {
-        const std::string& id = std::get<SVGNode>(*payload).identity_attr.id;
-        if (!id.empty()) return id;
-    }
-    return "/";
+    const std::optional<std::string> id =
+        element_id(transaction.node(transaction.root()));
+    return id ? *id : std::string{"/"};
 }
 
 // The name a node's own error should use: its SVG id when it has one, and its handle
 // otherwise. This is the node being ungrouped, not the root it hangs under.
 std::string node_name(const Transaction& transaction, Id node) {
-    const std::optional<Node> payload = transaction.node(node);
-    if (payload && std::holds_alternative<SVGNode>(*payload)) {
-        const std::string& id = std::get<SVGNode>(*payload).identity_attr.id;
-        if (!id.empty()) return id;
-    }
-    return "#" + std::to_string(node);
+    const std::optional<std::string> id = element_id(transaction.node(node));
+    return id ? *id : "#" + std::to_string(node);
+}
+
+bool counts_as_descendant(const std::optional<Node>& payload) {
+    return payload.has_value() &&
+           !std::holds_alternative<PlainText>(*payload);
+}
+
+void append_pending(const Transaction& transaction, Id node,
+                    std::vector<Id>& pending) {
+    for (const Id child : transaction.children(node)) pending.push_back(child);
 }
 
 // How many nodes a delete takes with the node itself. A leaf says nothing about
@@ -58,9 +71,8 @@ std::size_t descendant_count(const Transaction& transaction, Id node) {
     while (!pending.empty()) {
         const Id current = pending.back();
         pending.pop_back();
-        const std::optional<Node> payload = transaction.node(current);
-        if (payload && !std::holds_alternative<PlainText>(*payload)) ++count;
-        for (const Id child : transaction.children(current)) pending.push_back(child);
+        if (counts_as_descendant(transaction.node(current))) ++count;
+        append_pending(transaction, current, pending);
     }
     return count;
 }

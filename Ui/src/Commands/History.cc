@@ -8,18 +8,22 @@
 
 namespace {
 
+std::size_t history_limit(std::string_view word) {
+    std::size_t limit = 0;
+    const auto [end, error] =
+        std::from_chars(word.data(), word.data() + word.size(), limit);
+    const bool parsed = error == std::errc{} && end == word.data() + word.size();
+    if (!parsed) {
+        throw ParseFailed{"cannot read '" + std::string{word} +
+                          "' as a history count"};
+    }
+    return limit;
+}
+
 Request parse_history(const Words& words) {
     expect_between(words.size(), 1, 2, "history takes an optional count");
     svg_editor::ir::ShowHistory intent;
-    if (words.size() == 2) {
-        std::size_t limit = 0;
-        const std::string& word = words[1];
-        const auto [end, error] = std::from_chars(word.data(), word.data() + word.size(), limit);
-        if (error != std::errc{} || end != word.data() + word.size()) {
-            throw ParseFailed{"cannot read '" + word + "' as a history count"};
-        }
-        intent.limit = limit;
-    }
+    if (words.size() == 2) intent.limit = history_limit(words[1]);
     return svg_editor::ir::Operation{intent};
 }
 

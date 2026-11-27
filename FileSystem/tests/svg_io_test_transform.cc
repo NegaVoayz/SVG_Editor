@@ -2,7 +2,9 @@
 
 namespace svg_io_test {
 
-void check_transform_serialization() {
+namespace {
+
+void check_trs_serialization() {
     const auto trs = file_named("svg_io_transform_trs.svg");
     CHECK(write_text(
         trs,
@@ -12,7 +14,9 @@ void check_transform_serialization() {
     CHECK(save(trs_document, trs.string()).ok());
     CHECK(read_text(trs).find("transform=\"translate(10 0) rotate(90)\"") !=
           std::string::npos);
+}
 
+void check_skew_serialization() {
     const auto skew = file_named("svg_io_transform_skew.svg");
     CHECK(write_text(
         skew,
@@ -22,7 +26,9 @@ void check_transform_serialization() {
     CHECK(save(skew_document, skew.string()).ok());
     CHECK(read_text(skew).find("transform=\"skewY(15)\"") !=
           std::string::npos);
+}
 
+void check_micro_transform_serialization() {
     const auto micro = file_named("svg_io_micro_transform.svg");
     CHECK(write_text(
         micro,
@@ -34,7 +40,28 @@ void check_transform_serialization() {
     CHECK(micro_text.find("transform=\"translate(1e-06 0)\"") !=
           std::string::npos);
     CHECK(micro_text.find("transform=\"rotate(") != std::string::npos);
+}
 
+const Shape::Rect* tiny_rect(const std::optional<SVGNode>& payload) {
+    if (!payload) return nullptr;
+    const auto* shape = std::get_if<Shape>(&payload->data);
+    CHECK(shape != nullptr);
+    if (shape == nullptr) return nullptr;
+    const auto* rect = std::get_if<Shape::Rect>(&shape->specific);
+    CHECK(rect != nullptr);
+    return rect;
+}
+
+void check_tiny_rect_values(const Document& document, Id node) {
+    const std::optional<SVGNode> payload = element_at(document, node);
+    const Shape::Rect* rect = tiny_rect(payload);
+    if (rect != nullptr) {
+        CHECK(std::get<Length>(rect->x).value == 4.0e-7F);
+        CHECK(std::get<Length>(rect->y).value == 0.0F);
+    }
+}
+
+void check_tiny_number_serialization() {
     const auto tiny = file_named("svg_io_tiny_number.svg");
     CHECK(write_text(
         tiny,
@@ -52,19 +79,16 @@ void check_transform_serialization() {
     CHECK(open(reread, tiny.string()).ok());
     const std::optional<Id> node = named(reread, "tiny");
     CHECK(node.has_value());
-    if (node) {
-        const auto payload = element_at(reread, *node);
-        const auto* shape =
-            payload ? std::get_if<Shape>(&payload->data) : nullptr;
-        const auto* rect =
-            shape == nullptr ? nullptr
-                             : std::get_if<Shape::Rect>(&shape->specific);
-        CHECK(rect != nullptr);
-        if (rect != nullptr) {
-            CHECK(std::get<Length>(rect->x).value == 4.0e-7F);
-            CHECK(std::get<Length>(rect->y).value == 0.0F);
-        }
-    }
+    if (node) check_tiny_rect_values(reread, *node);
+}
+
+}  // namespace
+
+void check_transform_serialization() {
+    check_trs_serialization();
+    check_skew_serialization();
+    check_micro_transform_serialization();
+    check_tiny_number_serialization();
 }
 
 }  // namespace svg_io_test

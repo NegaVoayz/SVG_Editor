@@ -24,11 +24,25 @@ constexpr std::size_t no_index = static_cast<std::size_t>(-1);
 
 std::size_t copy_node(const tinyxml2::XMLNode& source, XmlSnapshot& snapshot, std::size_t depth, bool& too_deep);
 
+std::string source_text(const char* text) {
+    return text == nullptr ? std::string{} : std::string{text};
+}
+
+std::size_t source_line(int line) {
+    return line < 0 ? 0 : static_cast<std::size_t>(line);
+}
+
+bool complete_attribute(const tinyxml2::XMLAttribute& attribute) {
+    return attribute.Name() != nullptr && attribute.Value() != nullptr;
+}
+
 void copy_attributes(const tinyxml2::XMLElement& element, XmlNode& node) {
     for (const tinyxml2::XMLAttribute* attribute = element.FirstAttribute(); attribute != nullptr;
          attribute = attribute->Next()) {
-        if (attribute->Name() == nullptr || attribute->Value() == nullptr) continue;
-        node.attributes.push_back(XmlAttribute{attribute->Name(), attribute->Value()});
+        if (complete_attribute(*attribute)) {
+            node.attributes.push_back(
+                XmlAttribute{attribute->Name(), attribute->Value()});
+        }
     }
 }
 
@@ -36,8 +50,8 @@ std::size_t copy_text(const tinyxml2::XMLText& source, XmlSnapshot& snapshot) {
     const std::size_t index = snapshot.nodes.size();
     XmlNode node;
     node.kind = XmlNodeKind::Text;
-    node.text = source.Value() == nullptr ? std::string{} : std::string{source.Value()};
-    node.line = source.GetLineNum() < 0 ? 0 : static_cast<std::size_t>(source.GetLineNum());
+    node.text = source_text(source.Value());
+    node.line = source_line(source.GetLineNum());
     snapshot.nodes.push_back(std::move(node));
     return index;
 }
@@ -47,8 +61,8 @@ std::size_t copy_element(const tinyxml2::XMLElement& source, XmlSnapshot& snapsh
     const std::size_t index = snapshot.nodes.size();
     XmlNode node;
     node.kind = XmlNodeKind::Element;
-    node.name = source.Value() == nullptr ? std::string{} : std::string{source.Value()};
-    node.line = source.GetLineNum() < 0 ? 0 : static_cast<std::size_t>(source.GetLineNum());
+    node.name = source_text(source.Value());
+    node.line = source_line(source.GetLineNum());
     copy_attributes(source, node);
     snapshot.nodes.push_back(std::move(node));
 
@@ -59,6 +73,11 @@ std::size_t copy_element(const tinyxml2::XMLElement& source, XmlSnapshot& snapsh
     return index;
 }
 
+std::size_t copy_text_node(const tinyxml2::XMLNode& source, XmlSnapshot& snapshot) {
+    const tinyxml2::XMLText* text = source.ToText();
+    return text == nullptr ? no_index : copy_text(*text, snapshot);
+}
+
 std::size_t copy_node(const tinyxml2::XMLNode& source, XmlSnapshot& snapshot, std::size_t depth, bool& too_deep) {
     if (depth > maximum_depth) {
         too_deep = true;
@@ -67,41 +86,51 @@ std::size_t copy_node(const tinyxml2::XMLNode& source, XmlSnapshot& snapshot, st
     if (const tinyxml2::XMLElement* element = source.ToElement(); element != nullptr) {
         return copy_element(*element, snapshot, depth, too_deep);
     }
-    if (const tinyxml2::XMLText* text = source.ToText(); text != nullptr) {
-        return copy_text(*text, snapshot);
-    }
     // Declarations, comments and unknown XML syntax do not belong to the SVG tree.
-    return no_index;
+    return copy_text_node(source, snapshot);
 }
 
 }  // namespace
 
-XmlReadResult read_xml(std::string_view bytes) {
-    bool has_content = false;
-    for (const char character : bytes) {
-        if (character != ' ' && character != '\t' && character != '\r' && character != '\n') {
-            has_content = true;
-            break;
-        }
-    }
-    if (!has_content) return XmlReadError{XmlReadError::Kind::NoRoot, 1, "the XML has no root element"};
+bool has_content(std::string_view bytes) {
+    return bytes.find_first_not_of(" \t\r\n") != std::string_view::npos;
+}
 
-    tinyxml2::XMLDocument document;
-    const tinyxml2::XMLError parsed = document.Parse(bytes.data(), bytes.size());
-    if (parsed != tinyxml2::XML_SUCCESS) {
-        return XmlReadError{XmlReadError::Kind::Malformed,
-                            document.ErrorLineNum() < 0 ? 0 : static_cast<std::size_t>(document.ErrorLineNum()),
-                            document.ErrorName() == nullptr ? std::string{} : std::string{document.ErrorName()}};
-    }
+XmlReadError malformed_document(const tinyxml2::XMLDocument& document) {
+    return XmlReadError{XmlReadError::Kind::Malformed,
+                        source_line(document.ErrorLineNum()),
+                        source_text(document.ErrorName())};
+}
 
-    const tinyxml2::XMLElement* root = document.RootElement();
-    if (root == nullptr) return XmlReadError{XmlReadError::Kind::NoRoot, 0, "the XML has no root element"};
-
-    XmlSnapshot snapshot;
+std::size_t fill_snapshot(const tinyxml2::XMLElement& root,
+                          XmlSnapshot& snapshot) {
     bool too_deep = false;
-    snapshot.root = copy_element(*root, snapshot, 0, too_deep);
-    if (too_deep || snapshot.root == no_index) {
-        return XmlReadError{XmlReadError::Kind::Malformed, 0, "the XML is nested too deeply"};
+    const std::size_t index = copy_element(root, snapshot, 0, too_deep);
+    return too_deep ? no_index : index;
+}
+
+XmlReadResult snapshot_of(const tinyxml2::XMLDocument& document) {
+    const tinyxml2::XMLElement* root = document.RootElement();
+    if (root == nullptr) {
+        return XmlReadError{XmlReadError::Kind::NoRoot, 0,
+                            "the XML has no root element"};
+    }
+    XmlSnapshot snapshot;
+    snapshot.root = fill_snapshot(*root, snapshot);
+    if (snapshot.root == no_index) {
+        return XmlReadError{XmlReadError::Kind::Malformed, 0,
+                            "the XML is nested too deeply"};
     }
     return snapshot;
+}
+
+XmlReadResult read_xml(std::string_view bytes) {
+    if (!has_content(bytes)) {
+        return XmlReadError{XmlReadError::Kind::NoRoot, 1,
+                            "the XML has no root element"};
+    }
+    tinyxml2::XMLDocument document;
+    const tinyxml2::XMLError parsed = document.Parse(bytes.data(), bytes.size());
+    if (parsed != tinyxml2::XML_SUCCESS) return malformed_document(document);
+    return snapshot_of(document);
 }

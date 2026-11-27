@@ -80,7 +80,32 @@ const Shape& shape_of(const Node& payload) { return std::get<Shape>(std::get<SVG
 
 #define CHECK(condition) check((condition), #condition, __LINE__)
 
-int main() {
+namespace {
+
+void check_incompatible_lengths() {
+    CHECK(problem.has_value());
+    if (!problem) return;
+    CHECK(std::holds_alternative<fault::IncompatibleLengths>(*problem));
+}
+
+void check_incompatible_units(Length::Unit offset, Length::Unit value) {
+    check_incompatible_lengths();
+    const auto* lengths =
+        problem ? std::get_if<fault::IncompatibleLengths>(&*problem) : nullptr;
+    CHECK(lengths != nullptr);
+    if (lengths == nullptr) return;
+    CHECK(std::get<Length>(lengths->offset).unit == offset);
+    CHECK(std::get<Length>(lengths->value).unit == value);
+}
+
+void check_length_text(const std::optional<LengthPercentage>& value,
+                       const char* expected) {
+    CHECK(value.has_value());
+    if (!value) return;
+    CHECK(to_text(*value) == expected);
+}
+
+void check_translated_shapes() {
     // a shape moves its own coordinates, and only those
     Node box = rect(cm(1), cm(1));
     CHECK(moved(box, mm(5), mm(5)));
@@ -101,7 +126,9 @@ int main() {
     CHECK(moved(triangle, user_units(1), user_units(2)));
     CHECK(points_text(std::get<Shape::Polygon>(shape_of(triangle).specific).points, false) ==
           "1,2 11,2 6,12");
+}
 
+void check_unit_conversions() {
     // what the unit table does and does not convert: within a system, everything, and
     // across systems, nothing
     Node pixels = rect(Length{96.0F, Length::Unit::Px}, Length{0.0F, Length::Unit::Px});
@@ -111,37 +138,31 @@ int main() {
     Node points = rect(Length{72.0F, Length::Unit::Pt}, Length{0.0F, Length::Unit::Pt});
     CHECK(moved(points, Length{1.0F, Length::Unit::In}, Length{0.0F, Length::Unit::Pt}));
     CHECK(to_text(std::get<Shape::Rect>(shape_of(points).specific).x) == "144pt");
+}
 
+void check_translation_rejections() {
     // an inch is exactly 25.4mm, and that is still not a sum: mixing the two systems
     // would leave the value in a system nobody chose
     Node metric = rect(mm(1), mm(1));
     CHECK(!moved(metric, Length{1.0F, Length::Unit::In}, mm(0)));
-    CHECK(problem && std::holds_alternative<fault::IncompatibleLengths>(*problem));
+    check_incompatible_lengths();
 
     // and the boundary is the system, not the unit: a centimetre and an inch are no
     // more a sum than a millimetre and an inch are, even though 1in is exactly 2.54cm
     Node centimetres = rect(cm(1), cm(0));
     CHECK(!moved(centimetres, Length{1.0F, Length::Unit::In}, cm(0)));
-    CHECK(problem && std::holds_alternative<fault::IncompatibleLengths>(*problem));
-    if (problem && std::holds_alternative<fault::IncompatibleLengths>(*problem)) {
-        const fault::IncompatibleLengths& lengths = std::get<fault::IncompatibleLengths>(*problem);
-        CHECK(std::get<Length>(lengths.offset).unit == Length::Unit::In);
-        CHECK(std::get<Length>(lengths.value).unit == Length::Unit::Cm);
-    }
+    check_incompatible_units(Length::Unit::In, Length::Unit::Cm);
 
     Node relative = rect(Percentage{50.0F}, Percentage{0.0F});
     CHECK(!moved(relative, mm(10), mm(0)));
-    CHECK(problem && std::holds_alternative<fault::IncompatibleLengths>(*problem));
+    check_incompatible_lengths();
 
     Node plain = rect(user_units(1), user_units(1));
     CHECK(!moved(plain, Length{5.0F, Length::Unit::Px}, user_units(0)));
-    CHECK(problem && std::holds_alternative<fault::IncompatibleLengths>(*problem));
-    if (problem && std::holds_alternative<fault::IncompatibleLengths>(*problem)) {
-        const fault::IncompatibleLengths& lengths = std::get<fault::IncompatibleLengths>(*problem);
-        CHECK(std::get<Length>(lengths.offset).unit == Length::Unit::Px);
-        CHECK(std::get<Length>(lengths.value).unit == Length::Unit::UserUnit);
-    }
+    check_incompatible_units(Length::Unit::Px, Length::Unit::UserUnit);
+}
 
+void check_zero_translations() {
     // zero is zero in every unit: a coordinate of 0 takes an offset in any unit, and a
     // zero offset leaves any coordinate alone
     Node fresh = rect(user_units(0), user_units(0));
@@ -153,7 +174,9 @@ int main() {
     CHECK(moved(kept, user_units(0), Length{0.0F, Length::Unit::In}));
     CHECK(to_text(std::get<Shape::Rect>(shape_of(kept).specific).x) == "10mm");
     CHECK(to_text(std::get<Shape::Rect>(shape_of(kept).specific).y) == "10mm");
+}
 
+void check_translated_text() {
     // Character data has no position; a text element does, and its absent coordinates are
     // the SVG default of zero.
     Node words = plain_text();
@@ -166,8 +189,8 @@ int main() {
         const Text& moved_label = std::get<Text>(std::get<SVGNode>(label).data);
         const std::optional<LengthPercentage> x = present_length_percentage(moved_label.common.x);
         const std::optional<LengthPercentage> y = present_length_percentage(moved_label.common.y);
-        CHECK(x && to_text(*x) == "3");
-        CHECK(y && to_text(*y) == "5");
+        check_length_text(x, "3");
+        check_length_text(y, "5");
     }
 
     // A span with no x or y inherits where the text before it ended; a move must not
@@ -179,9 +202,9 @@ int main() {
         CHECK(!present_length_percentage(span.common.x).has_value());
         CHECK(!present_length_percentage(span.common.y).has_value());
     }
+}
 
-    // --- scale ---
-
+void check_scaled_shapes() {
     // A shape's own values all grow: a rect's corner and its sides, and each one in
     // the unit it was written in, so a scale never has to convert anything
     Node grown_rect = rect(cm(1), cm(2));
@@ -223,7 +246,9 @@ int main() {
     if (stroke_width) {
         CHECK(to_text(*stroke_width) == "6");
     }
+}
 
+void check_scaled_text() {
     // a percentage is a percentage at any size
     Node grown_percent = rect(Percentage{50.0F}, Percentage{0.0F});
     CHECK(resized(grown_percent, 2.0F));
@@ -243,11 +268,13 @@ int main() {
         const std::optional<LengthPercentage> y = present_length_percentage(text.common.y);
         const std::optional<LengthPercentage> font_size =
             present_length_percentage(text.common.font_size);
-        CHECK(x && to_text(*x) == "2");
-        CHECK(y && to_text(*y) == "4");
-        CHECK(font_size && to_text(*font_size) == "20");
+        check_length_text(x, "2");
+        check_length_text(y, "4");
+        check_length_text(font_size, "20");
     }
+}
 
+void check_scale_rejections() {
     // a factor of nothing, or a negative one, is not written yet: SVG can mirror and
     // collapse, and this cannot
     Node kept_factor = rect(user_units(1), user_units(1));
@@ -256,6 +283,19 @@ int main() {
     CHECK(!resized(kept_factor, -1.0F));
     CHECK(problem && std::holds_alternative<fault::ScaleFactorNotPositive>(*problem));
     CHECK(to_text(std::get<Shape::Rect>(shape_of(kept_factor).specific).x) == "1");
+}
+
+}  // namespace
+
+int main() {
+    check_translated_shapes();
+    check_unit_conversions();
+    check_translation_rejections();
+    check_zero_translations();
+    check_translated_text();
+    check_scaled_shapes();
+    check_scaled_text();
+    check_scale_rejections();
 
     if (failures != 0) {
         std::printf("geometry: %d check(s) failed\n", failures);

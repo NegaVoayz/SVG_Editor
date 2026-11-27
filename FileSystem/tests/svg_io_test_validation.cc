@@ -52,7 +52,9 @@ void check_validation() {
                       SvgProblem::MalformedXml));
 }
 
-void check_name_assignment() {
+namespace {
+
+void check_collision_name_assignment() {
     const auto collision_path = file_named("svg_io_collision.svg");
     CHECK(write_text(collision_path,
                      R"(<svg><rect width="1" height="1"/><rect id="rect1" width="2" height="2"/><rect width="3" height="3"/></svg>)"));
@@ -70,7 +72,9 @@ void check_name_assignment() {
     }
     CHECK(collision.find("rect2").has_value());
     CHECK(collision.find("rect3").has_value());
+}
 
+void check_reserved_name_assignment() {
     const auto reserved_path = file_named("svg_io_reserved.svg");
     CHECK(write_text(
         reserved_path,
@@ -93,6 +97,13 @@ void check_name_assignment() {
     CHECK(!reserved.find("svg").has_value());
     CHECK(reserved.find("rect2").has_value());
     CHECK(reserved.find("g1").has_value());
+}
+
+}  // namespace
+
+void check_name_assignment() {
+    check_collision_name_assignment();
+    check_reserved_name_assignment();
 }
 
 }  // namespace svg_io_test

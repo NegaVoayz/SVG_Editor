@@ -2,6 +2,72 @@
 
 namespace match_test {
 
+namespace {
+
+void check_head_geometry(const std::optional<Shape::Circle>& head) {
+    CHECK(head.has_value());
+    if (!head) return;
+    CHECK(length_value(head->cx) == 0.0F);
+    CHECK(length_value(head->cy) == 0.0F);
+    CHECK(length_value(head->r) == 1.0F);
+}
+
+void check_head_fill(const std::optional<SVGNode>& node) {
+    CHECK(node.has_value());
+    if (!node) return;
+    CHECK(is_named(node->paint_attr.fill, Color::NamedColorId::Red));
+}
+
+void check_body_geometry(const std::optional<Shape::Rect>& body) {
+    CHECK(body.has_value());
+    if (!body) return;
+    CHECK(length_value(body->x) == -0.5F);
+    CHECK(length_value(body->y) == -3.0F);
+    CHECK(length_value(body->w) == 1.0F);
+    CHECK(length_value(body->h) == 3.0F);
+}
+
+void check_body_fill(const std::optional<SVGNode>& node) {
+    CHECK(node.has_value());
+    if (!node) return;
+    CHECK(is_named(node->paint_attr.fill, Color::NamedColorId::Yellow));
+}
+
+void check_match_entity(const ir::TreeView& tree) {
+    const ir::Entity* entity = row(tree, "m");
+    CHECK(entity != nullptr);
+    if (entity) {
+        CHECK(entity->type == "svg:g");
+        CHECK(entity->display_name == "g");
+    }
+}
+
+void check_head_radius(const std::optional<ir::Entity>& entity) {
+    const ir::Property* radius = entity ? property(*entity, "head-radius") : nullptr;
+    CHECK(radius != nullptr);
+    if (radius == nullptr) return;
+    CHECK(length_value(std::get<LengthPercentage>(radius->value)) == 1.0F);
+}
+
+void check_body_length(const std::optional<ir::Entity>& entity) {
+    const ir::Property* length = entity ? property(*entity, "body-length") : nullptr;
+    CHECK(length != nullptr);
+    if (length == nullptr) return;
+    CHECK(length_value(std::get<LengthPercentage>(length->value)) == 3.0F);
+}
+
+void check_virtual_match(Interpreter& interpreter) {
+    const auto virtual_match = interpreter.entity("m");
+    CHECK(virtual_match.has_value());
+    if (!virtual_match) return;
+    CHECK(virtual_match->type == "svg-editor.match");
+    CHECK(virtual_match->display_name == "match");
+    check_head_radius(virtual_match);
+    check_body_length(virtual_match);
+}
+
+}  // namespace
+
 void check_create(MatchFixture& fixture) {
     fixture.plugins.load(SVG_EDITOR_MATCH_PLUGIN_DIR);
     CHECK(fixture.interpreter.has_type("svg-editor.match"));
@@ -17,43 +83,15 @@ void check_create(MatchFixture& fixture) {
     CHECK(fixture.document.find("m-head").has_value());
     CHECK(fixture.document.find("m-body").has_value());
 
-    const auto head = raw_circle(fixture.document, "m-head");
-    CHECK(head && length_value(head->cx) == 0.0F &&
-          length_value(head->cy) == 0.0F && length_value(head->r) == 1.0F);
-    const auto head_node = raw_node(fixture.document, "m-head");
-    CHECK(head_node &&
-          is_named(head_node->paint_attr.fill, Color::NamedColorId::Red));
-    const auto body = raw_rect(fixture.document, "m-body");
-    CHECK(body && length_value(body->x) == -0.5F &&
-          length_value(body->y) == -3.0F &&
-          length_value(body->w) == 1.0F &&
-          length_value(body->h) == 3.0F);
-    const auto body_node = raw_node(fixture.document, "m-body");
-    CHECK(body_node &&
-          is_named(body_node->paint_attr.fill, Color::NamedColorId::Yellow));
+    check_head_geometry(raw_circle(fixture.document, "m-head"));
+    check_head_fill(raw_node(fixture.document, "m-head"));
+    check_body_geometry(raw_rect(fixture.document, "m-body"));
+    check_body_fill(raw_node(fixture.document, "m-body"));
 
     const ir::TreeView tree = fixture.interpreter.tree();
     CHECK(tree.rows.size() == 4);
-    const ir::Entity* entity = row(tree, "m");
-    CHECK(entity != nullptr);
-    if (entity) {
-        CHECK(entity->type == "svg:g");
-        CHECK(entity->display_name == "g");
-    }
-    const auto virtual_match = fixture.interpreter.entity("m");
-    CHECK(virtual_match.has_value());
-    if (!virtual_match) return;
-    CHECK(virtual_match->type == "svg-editor.match");
-    CHECK(virtual_match->display_name == "match");
-    const ir::Property* radius = property(*virtual_match, "head-radius");
-    const ir::Property* length = property(*virtual_match, "body-length");
-    CHECK(radius != nullptr && length != nullptr);
-    if (radius) {
-        CHECK(length_value(std::get<LengthPercentage>(radius->value)) == 1.0F);
-    }
-    if (length) {
-        CHECK(length_value(std::get<LengthPercentage>(length->value)) == 3.0F);
-    }
+    check_match_entity(tree);
+    check_virtual_match(fixture.interpreter);
 }
 
 }  // namespace match_test

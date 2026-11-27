@@ -132,25 +132,29 @@ void test_set_paint(Pipeline& pipeline) {
     CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::StrokeWidth>{SvgIdRef{"box"}, units(2)}).ok());
 }
 
+void check_rgb_paint(const std::optional<Paint>& fill) {
+    if (!fill) return;
+    CHECK(std::holds_alternative<Color>(*fill));
+    if (!std::holds_alternative<Color>(*fill)) return;
+    CHECK(std::holds_alternative<Color::RGB>(std::get<Color>(*fill).specific));
+}
+
+void check_paint_element(const ElementShape& element) {
+    CHECK(element.identity_attr.class_ == "highlight");
+    CHECK(element.paint_attr.fill.has_value());
+    const std::optional<LengthPercentage> stroke_width =
+        present_length_percentage(element.paint_attr.stroke_width);
+    CHECK(stroke_width.has_value());
+    if (stroke_width) CHECK(to_text(*stroke_width) == "2");
+    check_rgb_paint(element.paint_attr.fill);
+}
+
 void test_paint_values(Pipeline& pipeline) {
     const Outcome painted = pipeline.planner.dispatch(Show{SvgIdRef{"box"}});
     CHECK(std::holds_alternative<NodeView>(painted.view()));
-    if (std::holds_alternative<NodeView>(painted.view())) {
-        const ElementShape& element = std::get<ElementShape>(std::get<NodeView>(painted.view()).shape);
-        CHECK(element.identity_attr.class_ == "highlight");
-        CHECK(element.paint_attr.fill.has_value());
-        const std::optional<LengthPercentage> stroke_width =
-            present_length_percentage(element.paint_attr.stroke_width);
-        CHECK(stroke_width.has_value());
-        if (stroke_width) CHECK(to_text(*stroke_width) == "2");
-        if (element.paint_attr.fill) {
-            CHECK(std::holds_alternative<Color>(*element.paint_attr.fill));
-            if (std::holds_alternative<Color>(*element.paint_attr.fill)) {
-                const Color& colour = std::get<Color>(*element.paint_attr.fill);
-                CHECK(std::holds_alternative<Color::RGB>(colour.specific));
-            }
-        }
-    }
+    if (!std::holds_alternative<NodeView>(painted.view())) return;
+    check_paint_element(
+        std::get<ElementShape>(std::get<NodeView>(painted.view()).shape));
 }
 
 void test_transform_attr(Pipeline& pipeline) {

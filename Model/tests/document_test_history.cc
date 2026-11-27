@@ -36,6 +36,29 @@ void setup_history(HistoryState& value) {
     value.after_b = value.document.commit_id();
 }
 
+void check_first_checkout(const std::optional<HistoryCheckout>& first, Id b) {
+    CHECK(first.has_value());
+    if (!first) return;
+    CHECK(first->position == 1);
+    CHECK(kind_of(first->touched, b) == TouchedKind::Remove);
+}
+
+void check_second_checkout(const std::optional<HistoryCheckout>& second, Id b) {
+    CHECK(second.has_value());
+    if (!second) return;
+    CHECK(second->position == 2);
+    CHECK(kind_of(second->touched, b) == TouchedKind::Insert);
+}
+
+bool is_no_effect(const std::optional<HistoryCheckout>& checkout) {
+    if (!checkout) return false;
+    return checkout->no_effect && checkout->touched.empty();
+}
+
+bool at_baseline(const std::optional<HistoryCheckout>& checkout) {
+    return checkout && checkout->position == 0;
+}
+
 }  // namespace
 
 void check_branching() {
@@ -70,31 +93,15 @@ void check_checkout() {
     setup_history(value);
     CHECK(value.baseline < value.after_a);
     CHECK(value.after_a < value.after_b);
-    const std::optional<HistoryCheckout> first =
-        value.document.checkout(value.after_a);
-    CHECK(first.has_value());
-    if (first) {
-        CHECK(first->position == 1);
-        CHECK(kind_of(first->touched, value.b) == TouchedKind::Remove);
-    }
+    check_first_checkout(value.document.checkout(value.after_a), value.b);
     CHECK(value.document.commit_id() == value.after_a);
     CHECK(value.document.find("a") == value.a);
     CHECK(!value.document.find("b").has_value());
     CHECK(value.document.can_redo());
 
-    const std::optional<HistoryCheckout> second =
-        value.document.checkout(value.after_b);
-    CHECK(second.has_value());
-    if (second) {
-        CHECK(second->position == 2);
-        CHECK(kind_of(second->touched, value.b) == TouchedKind::Insert);
-    }
-    const std::optional<HistoryCheckout> same =
-        value.document.checkout(value.after_b);
-    CHECK(same && same->no_effect && same->touched.empty());
-    const std::optional<HistoryCheckout> floor =
-        value.document.checkout(value.baseline);
-    CHECK(floor && floor->position == 0);
+    check_second_checkout(value.document.checkout(value.after_b), value.b);
+    CHECK(is_no_effect(value.document.checkout(value.after_b)));
+    CHECK(at_baseline(value.document.checkout(value.baseline)));
     CHECK(!value.document.find("a").has_value());
     CHECK(!value.document.find("b").has_value());
     CHECK(!value.document.checkout(value.after_b + 1000).has_value());

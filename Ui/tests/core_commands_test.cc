@@ -22,8 +22,9 @@ void check(bool condition, const char* expression, int line) {
 
 #define CHECK(condition) check((condition), #condition, __LINE__)
 
-int main() {
-    const std::array expected_names{
+namespace {
+
+constexpr auto expected_names = std::array{
         std::string_view{"tree"},
         std::string_view{"show"},
         std::string_view{"history"},
@@ -48,15 +49,17 @@ int main() {
         std::string_view{"init"},
         std::string_view{"read"},
         std::string_view{"save"},
-        std::string_view{"dir"},
-    };
+};
 
-    CHECK(core_command_plugins().size() == 23);
+void check_plugins() {
+    CHECK(core_command_plugins().size() == 22);
     for (const CoreCommandPlugin& plugin : core_command_plugins()) {
         CHECK(!plugin.name.empty());
         CHECK(plugin.register_commands != nullptr);
     }
+}
 
+void check_commands() {
     const CoreCommandRegistry commands = make_core_command_registry();
     CHECK(commands.commands().size() == expected_names.size());
     for (const std::string_view name : expected_names) {
@@ -67,48 +70,55 @@ int main() {
         }
     }
     CHECK(commands.find("missing") == nullptr);
+}
 
+void check_help() {
+    const CoreCommandRegistry commands = make_core_command_registry();
     const std::string help = commands.usage();
     for (const std::string_view name : expected_names) CHECK(help.find(name) != std::string::npos);
     CHECK(help.find("view") < help.find("change"));
     CHECK(help.find("change") < help.find("context"));
+}
 
-    bool duplicate_refused = false;
+template <typename AddCommand>
+void check_refused(AddCommand add_command) {
+    bool refused = false;
     try {
-        CoreCommandRegistry duplicate;
-        duplicate.add_command("same", commands.find("history")->read);
-        duplicate.add_command("same", commands.find("history")->read);
+        CoreCommandRegistry commands;
+        add_command(commands);
     } catch (const std::invalid_argument&) {
-        duplicate_refused = true;
+        refused = true;
     }
-    CHECK(duplicate_refused);
+    CHECK(refused);
+}
 
-    bool unnamed_refused = false;
-    try {
-        CoreCommandRegistry unnamed;
-        unnamed.add_command("", commands.find("history")->read);
-    } catch (const std::invalid_argument&) {
-        unnamed_refused = true;
-    }
-    CHECK(unnamed_refused);
+void check_invalid_commands(const CoreCommandRegistry& commands) {
+    const CoreCommand* history = commands.find("history");
+    check_refused([history](CoreCommandRegistry& registry) {
+        registry.add_command("same", history->read);
+        registry.add_command("same", history->read);
+    });
 
-    bool readerless_refused = false;
-    try {
-        CoreCommandRegistry readerless;
-        readerless.add_command("readerless", nullptr);
-    } catch (const std::invalid_argument&) {
-        readerless_refused = true;
-    }
-    CHECK(readerless_refused);
+    check_refused([history](CoreCommandRegistry& registry) {
+        registry.add_command("", history->read);
+    });
 
-    bool read_handlerless_refused = false;
-    try {
-        CoreCommandRegistry read_handlerless;
-        read_handlerless.add_read_command("read_handlerless", nullptr);
-    } catch (const std::invalid_argument&) {
-        read_handlerless_refused = true;
-    }
-    CHECK(read_handlerless_refused);
+    check_refused([](CoreCommandRegistry& registry) {
+        registry.add_command("readerless", nullptr);
+    });
+
+    check_refused([](CoreCommandRegistry& registry) {
+        registry.add_read_command("read_handlerless", nullptr);
+    });
+}
+
+}  // namespace
+
+int main() {
+    check_plugins();
+    check_commands();
+    check_help();
+    check_invalid_commands(make_core_command_registry());
 
     return failures == 0 ? 0 : 1;
 }

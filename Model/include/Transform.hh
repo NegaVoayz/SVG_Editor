@@ -1,9 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -33,15 +35,27 @@ inline bool transform_length_is_zero(const LengthPercentage& value) {
     return numeric_value(value) == 0.0F;
 }
 
+inline bool all_finite(const std::array<float, 4>& values) {
+    return std::ranges::all_of(values, [](float value) {
+        return std::isfinite(value);
+    });
+}
+
 inline bool is_finite(const Transform& transform) {
-    return std::isfinite(transform.a) && std::isfinite(transform.b) &&
-           std::isfinite(transform.c) && std::isfinite(transform.d) &&
-           is_finite(transform.e) && is_finite(transform.f);
+    const std::array<float, 4> linear{transform.a, transform.b, transform.c,
+                                      transform.d};
+    return all_finite(linear) && is_finite(transform.e) &&
+           is_finite(transform.f);
+}
+
+inline bool identity_linear(const Transform& transform) {
+    const std::array<float, 4> linear{transform.a, transform.b, transform.c,
+                                      transform.d};
+    return std::ranges::equal(linear, std::array<float, 4>{1.0F, 0.0F, 0.0F, 1.0F});
 }
 
 inline bool is_identity(const Transform& transform) {
-    return transform.a == 1.0F && transform.b == 0.0F &&
-           transform.c == 0.0F && transform.d == 1.0F &&
+    return identity_linear(transform) &&
            transform_length_is_zero(transform.e) &&
            transform_length_is_zero(transform.f);
 }
@@ -96,6 +110,28 @@ inline Transform matrix_transform(double a, double b, double c, double d,
     return transform;
 }
 
+// One axis of a composed translation: scale the inner offset by the matching outer
+// column, add the other column's contribution, then add the outer offset.
+inline std::optional<LengthPercentage> composed_translation(
+    const LengthPercentage& inner_first, const LengthPercentage& inner_second,
+    double first_scale, double second_scale,
+    const LengthPercentage& outer_value) {
+    return Geometry::sum(Geometry::scaled(inner_first, first_scale),
+                         Geometry::scaled(inner_second, second_scale))
+        .and_then([&](const LengthPercentage& summed) {
+            return Geometry::sum(summed, outer_value);
+        });
+}
+
+inline std::optional<Transform> with_translation(Transform result,
+                                                 const LengthPercentage& x,
+                                                 const LengthPercentage& y) {
+    result.e = x;
+    result.f = y;
+    return is_finite(result) ? std::optional<Transform>{std::move(result)}
+                             : std::nullopt;
+}
+
 inline std::optional<Transform> compose(const Transform& outer,
                                         const Transform& inner) {
     Transform result;
@@ -112,22 +148,13 @@ inline std::optional<Transform> compose(const Transform& outer,
     result.c = static_cast<float>(oa * ic + oc * id);
     result.d = static_cast<float>(ob * ic + od * id);
 
-    std::optional<LengthPercentage> x = Geometry::sum(
-        Geometry::scaled(inner.e, oa), Geometry::scaled(inner.f, oc));
-    if (!x) return std::nullopt;
-    x = Geometry::sum(*x, outer.e);
-    if (!x) return std::nullopt;
-
-    std::optional<LengthPercentage> y = Geometry::sum(
-        Geometry::scaled(inner.e, ob), Geometry::scaled(inner.f, od));
-    if (!y) return std::nullopt;
-    y = Geometry::sum(*y, outer.f);
-    if (!y) return std::nullopt;
-
-    result.e = *x;
-    result.f = *y;
-    if (!is_finite(result)) return std::nullopt;
-    return result;
+    return composed_translation(inner.e, inner.f, oa, oc, outer.e).and_then(
+        [&](const LengthPercentage& x) {
+            return composed_translation(inner.e, inner.f, ob, od, outer.f)
+                .and_then([&](const LengthPercentage& y) {
+                    return with_translation(result, x, y);
+                });
+        });
 }
 
 inline std::optional<Transform> rotation_about(
@@ -150,6 +177,16 @@ struct TransformParts {
     SkewAxis skew_axis = SkewAxis::X;
 };
 
+// A matrix that is a rotation times a non-uniform scale can be decomposed either by
+// letting the x column own the rotation or the y column. Both are exact; the skew entry
+// depends on that choice, so it is the expression that differs.
+inline double decomposed_x_skew(double a, double b, double c, double d,
+                                double cosine, double sine, double scale_y) {
+    return std::fabs(a) >= std::fabs(b)
+               ? (c + sine * scale_y) / a
+               : (d - cosine * scale_y) / b;
+}
+
 inline TransformParts decomposed_with_x(const Transform& transform) {
     TransformParts parts;
     parts.x = transform.e;
@@ -168,10 +205,8 @@ inline TransformParts decomposed_with_x(const Transform& transform) {
         const double determinant = a * d - b * c;
         parts.scale_y = static_cast<float>(determinant / scale_x);
         parts.rotation = static_cast<float>(degrees_of(std::atan2(b, a)));
-        const double skew =
-            std::fabs(a) >= std::fabs(b)
-                ? (c + sine * static_cast<double>(parts.scale_y)) / a
-                : (d - cosine * static_cast<double>(parts.scale_y)) / b;
+        const double skew = decomposed_x_skew(
+            a, b, c, d, cosine, sine, static_cast<double>(parts.scale_y));
         parts.skew = static_cast<float>(degrees_of(std::atan(skew)));
         return parts;
     }
@@ -234,6 +269,74 @@ inline double transform_angle_tolerance(double scale_x, double scale_y) {
            transform_degrees_per_radian / scale;
 }
 
+inline std::string number_text_of(float value, bool exact) {
+    return exact ? exact_number_text(value) : number_text(value);
+}
+
+inline bool magnitude_within(const LengthPercentage& value, double tolerance) {
+    return std::fabs(static_cast<double>(numeric_value(value))) <= tolerance;
+}
+
+inline bool angle_within(float degrees_value, double tolerance) {
+    return std::fabs(static_cast<double>(degrees_value)) <= tolerance;
+}
+
+inline std::string axis_text(const LengthPercentage& value, bool zero,
+                             bool exact) {
+    return zero ? std::string{"0"}
+                : (exact ? svg_text(value) : to_text(value));
+}
+
+inline std::string translate_text_step(const TransformParts& parts, bool exact,
+                                       double tolerance) {
+    const bool x_zero = magnitude_within(parts.x, tolerance);
+    const bool y_zero = magnitude_within(parts.y, tolerance);
+    if (x_zero && y_zero) return {};
+    return "translate(" + axis_text(parts.x, x_zero, exact) + " " +
+           axis_text(parts.y, y_zero, exact) + ")";
+}
+
+inline std::string rotate_text_step(const TransformParts& parts, bool exact,
+                                    double tolerance) {
+    return angle_within(parts.rotation, tolerance)
+               ? std::string{}
+               : "rotate(" + number_text_of(parts.rotation, exact) + ")";
+}
+
+inline bool linear_scaled(float scale, double tolerance) {
+    return std::fabs(static_cast<double>(scale) - 1.0) > tolerance;
+}
+
+inline std::string scale_text_step(const TransformParts& parts, bool exact,
+                                   double tolerance) {
+    const bool x_scaled = linear_scaled(parts.scale_x, tolerance);
+    const bool y_scaled = linear_scaled(parts.scale_y, tolerance);
+    if (!x_scaled && !y_scaled) return {};
+    return "scale(" + number_text_of(parts.scale_x, exact) + " " +
+           number_text_of(parts.scale_y, exact) + ")";
+}
+
+inline std::string skew_text_step(const TransformParts& parts, bool exact,
+                                  double tolerance) {
+    if (angle_within(parts.skew, tolerance)) return {};
+    const char* name = parts.skew_axis == SkewAxis::Y ? "skewY(" : "skewX(";
+    return name + number_text_of(parts.skew, exact) + ")";
+}
+
+inline void append_step(std::string& text, std::string_view step) {
+    if (!text.empty()) text += ' ';
+    text += step;
+}
+
+template<std::size_t Count>
+inline std::string joined_steps(const std::array<std::string, Count>& steps) {
+    std::string text;
+    for (const std::string& step : steps) {
+        if (!step.empty()) append_step(text, step);
+    }
+    return text;
+}
+
 inline std::string transform_parts_text(const TransformParts& parts,
                                         bool exact = false) {
     const double linear_tolerance =
@@ -242,53 +345,28 @@ inline std::string transform_parts_text(const TransformParts& parts,
         transform_translation_tolerance(parts.x, parts.y);
     const double angle_tolerance =
         transform_angle_tolerance(parts.scale_x, parts.scale_y);
+    return joined_steps(std::array<std::string, 4>{
+        translate_text_step(parts, exact, translation_tolerance),
+        rotate_text_step(parts, exact, angle_tolerance),
+        scale_text_step(parts, exact, linear_tolerance),
+        skew_text_step(parts, exact, angle_tolerance),
+    });
+}
 
-    std::string text;
-    const auto number = [exact](float value) {
-        return exact ? exact_number_text(value) : number_text(value);
-    };
-    auto append = [&text](std::string step) {
-        if (!text.empty()) text += ' ';
-        text += std::move(step);
-    };
-    const bool x_is_zero =
-        std::fabs(static_cast<double>(numeric_value(parts.x))) <=
-        translation_tolerance;
-    const bool y_is_zero =
-        std::fabs(static_cast<double>(numeric_value(parts.y))) <=
-        translation_tolerance;
-    if (!x_is_zero || !y_is_zero) {
-        const std::string x =
-            x_is_zero ? "0" : (exact ? svg_text(parts.x) : to_text(parts.x));
-        const std::string y =
-            y_is_zero ? "0" : (exact ? svg_text(parts.y) : to_text(parts.y));
-        append("translate(" + x + " " + y + ")");
-    }
-    if (std::fabs(parts.rotation) > angle_tolerance) {
-        append("rotate(" + number(parts.rotation) + ")");
-    }
-    if (std::fabs(static_cast<double>(parts.scale_x) - 1.0) >
-            linear_tolerance ||
-        std::fabs(static_cast<double>(parts.scale_y) - 1.0) >
-            linear_tolerance) {
-        append("scale(" + number(parts.scale_x) + " " +
-               number(parts.scale_y) + ")");
-    }
-    if (std::fabs(parts.skew) > angle_tolerance) {
-        append(std::string{
-                   parts.skew_axis == SkewAxis::Y ? "skewY(" : "skewX("} +
-               number(parts.skew) + ")");
-    }
-    return text;
+// Between the two exact decompositions the shorter text wins; an equal length is broken
+// by the smaller skew, which keeps the round trip stable.
+inline bool y_decomposition_preferred(const TransformParts& x,
+                                      const TransformParts& y) {
+    const std::size_t x_size = transform_parts_text(x).size();
+    const std::size_t y_size = transform_parts_text(y).size();
+    if (x_size != y_size) return y_size < x_size;
+    return std::fabs(y.skew) < std::fabs(x.skew);
 }
 
 inline TransformParts decomposed(const Transform& transform) {
     const TransformParts x = decomposed_with_x(transform);
     const TransformParts y = decomposed_with_y(transform);
-    const std::size_t x_size = transform_parts_text(x).size();
-    const std::size_t y_size = transform_parts_text(y).size();
-    if (x_size != y_size) return y_size < x_size ? y : x;
-    return std::fabs(y.skew) < std::fabs(x.skew) ? y : x;
+    return y_decomposition_preferred(x, y) ? y : x;
 }
 
 inline std::string transform_text(const Transform& transform) {

@@ -228,25 +228,54 @@ bool bind_member(const MemberField<Owner, Member, Value, Check>& field,
     return true;
 }
 
+template<typename Owner, typename Member, typename Value, typename Check>
+void try_bind(const MemberField<Owner, Member, Value, Check>& field,
+              SVGNode& element, const Value& value, std::string_view name,
+              bool& matched, std::optional<Refusal>& problem) {
+    if (matched) return;
+    matched = bind_member(field, element, value, name, problem);
+}
+
+template<typename Field>
+std::expected<SVGNode*, Refusal> element_payload(
+    std::optional<Node>& payload) {
+    if (!payload) return std::unexpected(Refusal{fault::InternalError{}});
+    SVGNode* element = std::get_if<SVGNode>(&*payload);
+    if (element == nullptr) {
+        return std::unexpected(
+            Refusal{fault::UnknownAttribute{std::string{Set<Field>::name}}});
+    }
+    return element;
+}
+
+template<typename Field>
+Outcome commit_attribute(Transaction& document, Id node,
+                         const Set<Field>& intent,
+                         std::optional<Node>& payload,
+                         std::optional<Refusal>& problem) {
+    if (problem) return refused(Kind::Change, std::move(*problem));
+    const event::NodeName node_name = name_of(document, node);
+    document.update(node, std::move(*payload));
+    return happened(
+        Kind::Change,
+        event::AttributeSet{node_name, std::string{Set<Field>::name},
+                            attribute_value_text(intent.value)});
+}
+
 template<typename Field, typename... Fields>
 Outcome apply_member_fields(Transaction& document, Id node,
                             const Set<Field>& intent,
                             const std::tuple<Fields...>& fields) {
     std::optional<Node> payload = document.node(node);
-    if (!payload) return refused(Kind::Change, fault::InternalError{});
-    if (!std::holds_alternative<SVGNode>(*payload)) {
-        return refused(Kind::Change,
-                       fault::UnknownAttribute{std::string{Set<Field>::name}});
-    }
-
-    SVGNode& element = std::get<SVGNode>(*payload);
+    const std::expected<SVGNode*, Refusal> element =
+        element_payload<Field>(payload);
+    if (!element) return refused(Kind::Change, element.error());
     bool matched = false;
     std::optional<Refusal> problem;
     std::apply(
         [&](const auto&... field) {
-            ((void)(matched ||
-                    (matched = bind_member(field, element, intent.value,
-                                           Set<Field>::name, problem))),
+            (try_bind(field, **element, intent.value, Set<Field>::name, matched,
+                      problem),
              ...);
         },
         fields);
@@ -254,14 +283,7 @@ Outcome apply_member_fields(Transaction& document, Id node,
         return refused(Kind::Change,
                        fault::UnknownAttribute{std::string{Set<Field>::name}});
     }
-    if (problem) return refused(Kind::Change, std::move(*problem));
-
-    const event::NodeName node_name = name_of(document, node);
-    document.update(node, std::move(*payload));
-    return happened(
-        Kind::Change,
-        event::AttributeSet{node_name, std::string{Set<Field>::name},
-                            attribute_value_text(intent.value)});
+    return commit_attribute(document, node, intent, payload, problem);
 }
 
 template<typename Field>

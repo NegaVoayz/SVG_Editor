@@ -22,23 +22,29 @@ void check_root_canvas(const Document& document) {
     CHECK(canvas.view_box.has_value());
 }
 
+void check_layer_fill(const std::optional<SVGNode>& payload) {
+    if (!payload || !payload->paint_attr.fill) return;
+    const Color& fill = std::get<Color>(*payload->paint_attr.fill);
+    CHECK(std::get<Color::Named>(fill.specific).id == Color::NamedColorId::Red);
+}
+
+void check_paint_server(const PaintServer* server) {
+    CHECK(server != nullptr);
+    if (server == nullptr) return;
+    CHECK(server->url == "url(#paint)");
+    CHECK(server->fallback.has_value());
+}
+
+void check_layer_stroke(const std::optional<SVGNode>& payload) {
+    if (!payload || !payload->paint_attr.stroke) return;
+    check_paint_server(std::get_if<PaintServer>(&*payload->paint_attr.stroke));
+}
+
 void check_layer(const Document& document, Id layer) {
     const std::optional<SVGNode> payload = element_at(document, layer);
     CHECK(payload.has_value());
-    if (payload && payload->paint_attr.fill) {
-        const Color& fill = std::get<Color>(*payload->paint_attr.fill);
-        CHECK(std::get<Color::Named>(fill.specific).id ==
-              Color::NamedColorId::Red);
-    }
-    if (payload && payload->paint_attr.stroke) {
-        const auto* server =
-            std::get_if<PaintServer>(&*payload->paint_attr.stroke);
-        CHECK(server != nullptr);
-        if (server != nullptr) {
-            CHECK(server->url == "url(#paint)");
-            CHECK(server->fallback.has_value());
-        }
-    }
+    check_layer_fill(payload);
+    check_layer_stroke(payload);
     const Transform transform = document.transform(layer);
     CHECK(!is_identity(transform));
     CHECK(near(transform.a, 1.7789358F));
@@ -75,6 +81,21 @@ void check_generated_names(const Document& document) {
     check_name("along", "textPath");
 }
 
+const Shape::Polygon* polygon_of(const SVGNode& payload) {
+    const Shape* shape = std::get_if<Shape>(&payload.data);
+    return shape == nullptr ? nullptr
+                            : std::get_if<Shape::Polygon>(&shape->specific);
+}
+
+void check_polygon_points(const Shape::Polygon* points) {
+    CHECK(points != nullptr);
+    if (points == nullptr) return;
+    CHECK(points->points.size() == 3);
+    if (points->points.size() != 3) return;
+    CHECK(std::get<Length>(points->points[2].x).value == 5.0F);
+    CHECK(std::get<Length>(points->points[2].y).value == 10.0F);
+}
+
 void check_polygon(const Document& document) {
     const std::optional<Id> polygon = named(document, "polygon1");
     CHECK(polygon.has_value());
@@ -84,15 +105,13 @@ void check_polygon(const Document& document) {
     if (!payload) return;
     CHECK(element_name(*payload) == "polygon");
     CHECK(payload->paint_attr.opacity == 0.5F);
-    const auto* shape = std::get_if<Shape>(&payload->data);
-    CHECK(shape != nullptr);
-    if (shape == nullptr) return;
-    const auto* points = std::get_if<Shape::Polygon>(&shape->specific);
-    CHECK(points != nullptr && points->points.size() == 3);
-    if (points != nullptr && points->points.size() == 3) {
-        CHECK(std::get<Length>(points->points[2].x).value == 5.0F);
-        CHECK(std::get<Length>(points->points[2].y).value == 10.0F);
-    }
+    check_polygon_points(polygon_of(*payload));
+}
+
+void check_identity_transform(const std::optional<Id>& node,
+                              const Document& document) {
+    CHECK(node.has_value());
+    if (node) CHECK(is_identity(document.transform(*node)));
 }
 
 void check_empty_transform() {
@@ -102,11 +121,8 @@ void check_empty_transform() {
         R"(<svg><g id="plain" transform=""/><g id="spaced" transform="   "/></svg>)"));
     Document document;
     CHECK(open(document, path.string()).ok());
-    const std::optional<Id> plain = named(document, "plain");
-    const std::optional<Id> spaced = named(document, "spaced");
-    CHECK(plain.has_value() && spaced.has_value());
-    if (plain) CHECK(is_identity(document.transform(*plain)));
-    if (spaced) CHECK(is_identity(document.transform(*spaced)));
+    check_identity_transform(named(document, "plain"), document);
+    check_identity_transform(named(document, "spaced"), document);
 }
 
 void check_composite_kind() {
@@ -121,48 +137,89 @@ void check_composite_kind() {
           std::string::npos);
 }
 
+std::string plain_text_of(const std::optional<Node>& payload) {
+    if (!payload || !std::holds_alternative<PlainText>(*payload)) return {};
+    return std::get<PlainText>(*payload).content;
+}
+
+std::string text_content(const Document& document, Id node) {
+    std::string content;
+    for (const Id child : document.children(node)) {
+        content += plain_text_of(document.node(child));
+    }
+    return content;
+}
+
+void check_text_style(const std::optional<SVGNode>& payload) {
+    if (!payload || !std::holds_alternative<Text>(payload->data)) return;
+    const Text& value = std::get<Text>(payload->data);
+    CHECK(value.common.text_anchor == Text::Anchor::Middle);
+    CHECK(to_text(*present_length_percentage(value.common.font_size)) == "12pt");
+}
+
 void check_text(const Document& document) {
     const std::optional<Id> text = named(document, "text1");
     CHECK(text.has_value());
     if (!text) return;
-    std::string content;
-    for (const Id child : document.children(*text)) {
-        const std::optional<Node> payload = document.node(child);
-        if (payload && std::holds_alternative<PlainText>(*payload)) {
-            content += std::get<PlainText>(*payload).content;
-        }
-    }
-    CHECK(content == "Hello & <SVG>");
-    const std::optional<SVGNode> payload = element_at(document, *text);
-    if (payload && std::holds_alternative<Text>(payload->data)) {
-        const Text& value = std::get<Text>(payload->data);
-        CHECK(value.common.text_anchor == Text::Anchor::Middle);
-        CHECK(to_text(*present_length_percentage(value.common.font_size)) ==
-              "12pt");
-    }
+    CHECK(text_content(document, *text) == "Hello & <SVG>");
+    check_text_style(element_at(document, *text));
 }
 
 }  // namespace
+
+const event::Opened* opened_event(const Outcome& opened) {
+    if (!opened.ok()) return nullptr;
+    return std::get_if<event::Opened>(&opened.event());
+}
+
+void check_assigned_ids(const Outcome& opened) {
+    const event::Opened* assigned = opened_event(opened);
+    CHECK(assigned != nullptr);
+    if (assigned == nullptr) return;
+    CHECK(assigned->assigned_ids.size() == 8);
+    CHECK(assigned->assigned_ids.front().id == "rect1");
+    CHECK(assigned->assigned_ids.front().element == "rect");
+}
+
+void check_layer_exists(const Document& document) {
+    const std::optional<Id> layer = named(document, "layer");
+    CHECK(layer.has_value());
+    if (layer) check_layer(document, *layer);
+}
 
 void check_full_document() {
     Document document;
     const Outcome opened = open_full(document);
     CHECK(opened.ok());
-    if (opened.ok() && std::holds_alternative<event::Opened>(opened.event())) {
-        const auto& assigned = std::get<event::Opened>(opened.event());
-        CHECK(assigned.assigned_ids.size() == 8);
-        CHECK(assigned.assigned_ids.front().id == "rect1");
-        CHECK(assigned.assigned_ids.front().element == "rect");
-    }
+    check_assigned_ids(opened);
     CHECK(document.depth() == 0);
     check_root_canvas(document);
-    const std::optional<Id> layer = named(document, "layer");
-    CHECK(layer.has_value());
-    if (layer) check_layer(document, *layer);
+    check_layer_exists(document);
     check_generated_names(document);
     check_polygon(document);
     check_text(document);
     check_empty_transform();
+}
+
+void check_reread_polygon(const Document& document) {
+    const std::optional<Id> polygon = named(document, "polygon1");
+    CHECK(polygon.has_value());
+    if (!polygon) return;
+    const std::optional<SVGNode> payload = element_at(document, *polygon);
+    CHECK(payload.has_value());
+    if (!payload) return;
+    CHECK(payload->paint_attr.opacity == 0.5F);
+}
+
+void check_reread_canvas(const Document& document) {
+    const std::optional<SVGNode> root = element_at(document, document.root());
+    CHECK(root.has_value());
+    if (!root) return;
+    const Container& container = std::get<Container>(root->data);
+    const Container::SVG& canvas = std::get<Container::SVG>(container.specific);
+    CHECK(canvas.xmlns == "http://www.w3.org/2000/svg");
+    CHECK(canvas.view_box.has_value());
+    if (canvas.view_box) CHECK(to_text(*canvas.view_box) == "0 0 320 200");
 }
 
 void check_roundtrip() {
@@ -179,24 +236,8 @@ void check_roundtrip() {
     CHECK(named(reread, "rect1").has_value());
     CHECK(named(reread, "small").has_value());
     CHECK(named(reread, "text1").has_value());
-    const std::optional<Id> polygon = named(reread, "polygon1");
-    CHECK(polygon.has_value());
-    if (polygon) {
-        const auto payload = element_at(reread, *polygon);
-        CHECK(payload && payload->paint_attr.opacity == 0.5F);
-    }
-    const std::optional<SVGNode> root = element_at(reread, reread.root());
-    CHECK(root.has_value());
-    if (root) {
-        const Container& container = std::get<Container>(root->data);
-        const Container::SVG& canvas =
-            std::get<Container::SVG>(container.specific);
-        CHECK(canvas.xmlns == "http://www.w3.org/2000/svg");
-        CHECK(canvas.view_box.has_value());
-        if (canvas.view_box) {
-            CHECK(to_text(*canvas.view_box) == "0 0 320 200");
-        }
-    }
+    check_reread_polygon(reread);
+    check_reread_canvas(reread);
     check_composite_kind();
 }
 

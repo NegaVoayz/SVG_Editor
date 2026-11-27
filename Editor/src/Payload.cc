@@ -48,23 +48,37 @@ bool carries_transform(const Node& payload) {
 // translation, where converting the offset into local params would have to approximate the
 // inverse. This is the same boundary a cascade already applies to a transformed
 // descendant; here it is the node the instruction named.
-std::expected<EditMode, Refusal> resolve_mode(const Node& payload, EditTarget target, EditScope scope) {
-    const bool container = is_container(payload);
-    const bool transformed = carries_transform(payload);
-    if (target == EditTarget::Transform) {
-        if (scope != EditScope::Default) return std::unexpected(Refusal{fault::TransformHasNoScope{}});
-        return EditMode::Transform;
+std::expected<EditMode, Refusal> transform_mode(EditScope scope) {
+    if (scope != EditScope::Default) {
+        return std::unexpected(Refusal{fault::TransformHasNoScope{}});
     }
+    return EditMode::Transform;
+}
 
-    if (scope == EditScope::Default) scope = EditScope::Cascade;
-    if (scope == EditScope::Cascade) {
-        if (!container) return transformed ? EditMode::Transform : EditMode::Params;
-        return transformed ? EditMode::Transform : EditMode::Cascade;
-    }
-    // A container has no params of its own, so restricting the edit to the node means
-    // changing the one value it does own: its transform.
+EditMode cascade_mode(bool container, bool transformed) {
+    return transformed ? EditMode::Transform
+                       : (container ? EditMode::Cascade : EditMode::Params);
+}
+
+// A container has no params of its own, so restricting the edit to the node means
+// changing the one value it does own: its transform.
+EditMode restricted_mode(bool container, bool transformed) {
     if (container) return EditMode::ContainerTransform;
     return transformed ? EditMode::Transform : EditMode::Params;
+}
+
+bool cascade_scope(EditScope scope) {
+    return scope == EditScope::Default || scope == EditScope::Cascade;
+}
+
+std::expected<EditMode, Refusal> resolve_mode(const Node& payload, EditTarget target, EditScope scope) {
+    if (target == EditTarget::Transform) return transform_mode(scope);
+    const bool container = is_container(payload);
+    const bool transformed = carries_transform(payload);
+    if (cascade_scope(scope)) {
+        return cascade_mode(container, transformed);
+    }
+    return restricted_mode(container, transformed);
 }
 
 // A cascade changes params where it safely can, and stops at every node that already has
@@ -76,37 +90,94 @@ struct CascadePlan {
     std::vector<std::pair<Id, Node>> transformed;
 };
 
+bool skippable(const std::optional<Node>& payload) {
+    return !payload || std::holds_alternative<PlainText>(*payload);
+}
+
+std::optional<Refusal> translation_axis(const LengthPercentage& offset,
+                                        const LengthPercentage& current) {
+    if (!Geometry::sum(offset, current)) {
+        return Refusal{fault::IncompatibleLengths{offset, current}};
+    }
+    return std::nullopt;
+}
+
+std::optional<Refusal> replace_transform(Transform& current,
+                                         const Transform& operation) {
+    const std::optional<Transform> composed = compose(operation, current);
+    if (!composed) {
+        return Refusal{fault::IncompatibleLengths{operation.e, current.e}};
+    }
+    current = *composed;
+    return std::nullopt;
+}
+
+// Pre-multiplying here applies to this node and everything under it, so descending would
+// apply the operation a second time in the wrong coordinate system.
+std::optional<Refusal> transformed_child(Node& payload,
+                                         const Transform& operation) {
+    Transform& current = std::get<SVGNode>(payload).transform_attr.transform;
+    if (std::optional<Refusal> problem =
+            translation_axis(operation.e, current.e)) {
+        return problem;
+    }
+    if (std::optional<Refusal> problem =
+            translation_axis(operation.f, current.f)) {
+        return problem;
+    }
+    return replace_transform(current, operation);
+}
+
 // The plan is collected before a transaction opens, so one bad param refuses the whole
 // cascade without leaving a partial edit behind.
 template<typename Apply>
-std::optional<Refusal> plan_descendants(const Transaction& transaction, Id parent, const Transform& operation, Apply apply,
+std::optional<Refusal> plan_descendants(const Transaction& transaction, Id parent,
+                                        const Transform& operation, Apply apply,
+                                        CascadePlan& plan);
+
+template<typename Apply>
+std::optional<Refusal> plan_plain_node(const Transaction& transaction, Id child,
+                                       Node& payload, const Transform& operation,
+                                       Apply apply, CascadePlan& plan) {
+    if (!is_container(payload)) {
+        if (std::optional<Refusal> problem = apply(payload)) return problem;
+        plan.params.emplace_back(child, std::move(payload));
+    }
+    return plan_descendants(transaction, child, operation, apply, plan);
+}
+
+template<typename Apply>
+std::optional<Refusal> plan_node(const Transaction& transaction, Id child,
+                                 Node& payload, const Transform& operation,
+                                 Apply apply, CascadePlan& plan) {
+    if (carries_transform(payload)) {
+        if (std::optional<Refusal> problem =
+                transformed_child(payload, operation)) {
+            return problem;
+        }
+        plan.transformed.emplace_back(child, std::move(payload));
+        return std::nullopt;
+    }
+    return plan_plain_node(transaction, child, payload, operation, apply, plan);
+}
+
+template<typename Apply>
+std::optional<Refusal> plan_child(const Transaction& transaction, Id child,
+                                  std::optional<Node>& payload,
+                                  const Transform& operation, Apply apply,
+                                  CascadePlan& plan) {
+    if (skippable(payload)) return std::nullopt;
+    return plan_node(transaction, child, *payload, operation, apply, plan);
+}
+
+template<typename Apply>
+std::optional<Refusal> plan_descendants(const Transaction& transaction, Id parent,
+                                        const Transform& operation, Apply apply,
                                         CascadePlan& plan) {
     for (const Id child : transaction.children(parent)) {
         std::optional<Node> payload = transaction.node(child);
-        if (!payload || std::holds_alternative<PlainText>(*payload)) continue;
-
-        // Pre-multiplying here applies to this node and everything under it, so descending
-        // would apply the operation a second time in the wrong coordinate system.
-        if (carries_transform(*payload)) {
-            const Transform& current = std::get<SVGNode>(*payload).transform_attr.transform;
-            if (!Geometry::sum(operation.e, current.e)) {
-                return Refusal{fault::IncompatibleLengths{operation.e, current.e}};
-            }
-            if (!Geometry::sum(operation.f, current.f)) {
-                return Refusal{fault::IncompatibleLengths{operation.f, current.f}};
-            }
-            const std::optional<Transform> composed = compose(operation, current);
-            if (!composed) return Refusal{fault::IncompatibleLengths{operation.e, current.e}};
-            std::get<SVGNode>(*payload).transform_attr.transform = *composed;
-            plan.transformed.emplace_back(child, std::move(*payload));
-            continue;
-        }
-
-        if (!is_container(*payload)) {
-            if (std::optional<Refusal> problem = apply(*payload)) return problem;
-            plan.params.emplace_back(child, std::move(*payload));
-        }
-        if (std::optional<Refusal> problem = plan_descendants(transaction, child, operation, apply, plan)) {
+        if (std::optional<Refusal> problem =
+                plan_child(transaction, child, payload, operation, apply, plan)) {
             return problem;
         }
     }

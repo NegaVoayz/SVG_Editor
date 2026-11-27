@@ -1,5 +1,7 @@
 #include "Interpreter.hh"
 
+#include <algorithm>
+#include <array>
 #include <optional>
 #include <string>
 #include <utility>
@@ -14,10 +16,14 @@ using namespace support;
 namespace {
 
 ir::ResultKind result_kind(Kind kind) {
-    if (kind == Kind::View) return ir::ResultKind::View;
-    if (kind == Kind::Change) return ir::ResultKind::Change;
-    if (kind == Kind::Context) return ir::ResultKind::Context;
-    return ir::ResultKind::Unknown;
+    constexpr std::array<std::pair<Kind, ir::ResultKind>, 3> kinds{{
+        {Kind::View, ir::ResultKind::View},
+        {Kind::Change, ir::ResultKind::Change},
+        {Kind::Context, ir::ResultKind::Context},
+    }};
+    const auto found = std::ranges::find(
+        kinds, kind, &std::pair<Kind, ir::ResultKind>::first);
+    return found == kinds.end() ? ir::ResultKind::Unknown : found->second;
 }
 
 ir::EntityRef entity_ref(const NodeRef& reference) {

@@ -71,13 +71,15 @@ inline std::optional<Container::SVG> canvas_of_element(const SVGNode& element) {
     return *canvas;
 }
 
+inline std::optional<Container::SVG> canvas_of_payload(const Node& payload) {
+    const SVGNode* element = element_of(payload);
+    return element == nullptr ? std::nullopt : canvas_of_element(*element);
+}
+
 inline std::optional<Container::SVG> canvas_of(const Document& document) {
     if (!document.has_document()) return std::nullopt;
     const std::optional<Node> payload = document.node(document.root());
-    if (!payload) return std::nullopt;
-    const SVGNode* element = element_of(*payload);
-    if (element == nullptr) return std::nullopt;
-    return canvas_of_element(*element);
+    return payload ? canvas_of_payload(*payload) : std::nullopt;
 }
 
 inline std::optional<TouchedKind> kind_of(const TouchedNodes& touched, Id id) {

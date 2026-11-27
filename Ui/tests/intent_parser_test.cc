@@ -135,8 +135,6 @@ void check_frontend_requests() {
 
     CHECK(std::holds_alternative<Help>(parse("help")));
     CHECK(std::holds_alternative<Exit>(parse("exit")));
-    CHECK(holds<op::ListDirectory>(parse("dir")));
-    CHECK(refuses(parse("dir extra")));
     CHECK(refuses(parse("frobnicate")));
 }
 

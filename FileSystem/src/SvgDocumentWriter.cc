@@ -114,6 +114,22 @@ void append_close_tag(const SvgNode& node, bool inline_node,
     if (!inline_node) out += '\n';
 }
 
+void append_closing(const SvgNode& node, std::size_t depth, bool inline_node,
+                    bool inline_children, std::string& out) {
+    if (!inline_children) indent(out, depth);
+    append_close_tag(node, inline_node, out);
+}
+
+void append_element_body(const SvgNode& node, std::size_t depth,
+                         bool inline_node, std::string& out) {
+    append_open_tag(node, out);
+    out += '>';
+    const bool inline_children = has_text_child(node);
+    if (!inline_children) out += '\n';
+    append_children(node, depth, inline_children, out);
+    append_closing(node, depth, inline_node, inline_children, out);
+}
+
 void append_element(const SvgNode& node, std::size_t depth, bool inline_node,
                     std::string& out) {
     if (!inline_node) indent(out, depth);
@@ -121,13 +137,7 @@ void append_element(const SvgNode& node, std::size_t depth, bool inline_node,
         append_empty_element(node, inline_node, out);
         return;
     }
-    append_open_tag(node, out);
-    out += '>';
-    const bool inline_children = has_text_child(node);
-    if (!inline_children) out += '\n';
-    append_children(node, depth, inline_children, out);
-    if (!inline_children) indent(out, depth);
-    append_close_tag(node, inline_node, out);
+    append_element_body(node, depth, inline_node, out);
 }
 
 void append_child(const SvgNode& child, std::size_t depth,

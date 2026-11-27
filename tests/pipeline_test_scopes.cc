@@ -18,25 +18,36 @@ void test_leaf_edit_scopes(Pipeline& pipeline) {
     CHECK(pipeline.planner.dispatch(Undo{}).ok());
 }
 
+void check_restricted_mode(const Outcome& restricted_group) {
+    CHECK(happened_with<event::Moved>(restricted_group));
+    if (!happened_with<event::Moved>(restricted_group)) return;
+    CHECK(std::get<event::Moved>(restricted_group.event()).mode ==
+          EditMode::ContainerTransform);
+}
+
+void check_container_transform(const Outcome& layer) {
+    CHECK(std::holds_alternative<NodeView>(layer.view()));
+    if (!std::holds_alternative<NodeView>(layer.view())) return;
+    CHECK(transform_text(std::get<NodeView>(layer.view()).transform) ==
+          "translate(1 1)");
+}
+
+void check_unmoved_box(const Outcome& box) {
+    CHECK(std::holds_alternative<NodeView>(box.view()));
+    if (!std::holds_alternative<NodeView>(box.view())) return;
+    const std::optional<Shape::Rect> geometry =
+        rect_of(std::get<NodeView>(box.view()).shape);
+    CHECK(geometry.has_value());
+    if (geometry) CHECK(to_text(geometry->x) == "0");
+}
+
 void test_restricted_group(Pipeline& pipeline) {
     const Outcome restricted_group =
         pipeline.planner.dispatch(Move{SvgIdRef{"layer"}, units(1), units(1), EditTarget::Params, EditScope::Restrict});
     CHECK(restricted_group.ok());
-    if (happened_with<event::Moved>(restricted_group)) {
-        CHECK(std::get<event::Moved>(restricted_group.event()).mode == EditMode::ContainerTransform);
-    }
-    {
-        const Outcome layer = pipeline.planner.dispatch(Show{SvgIdRef{"layer"}});
-        if (std::holds_alternative<NodeView>(layer.view())) {
-            CHECK(transform_text(std::get<NodeView>(layer.view()).transform) == "translate(1 1)");
-        }
-        const Outcome box = pipeline.planner.dispatch(Show{SvgIdRef{"box"}});
-        if (std::holds_alternative<NodeView>(box.view())) {
-            const std::optional<Shape::Rect> geometry = rect_of(std::get<NodeView>(box.view()).shape);
-            CHECK(geometry.has_value());
-            if (geometry) CHECK(to_text(geometry->x) == "0");
-        }
-    }
+    check_restricted_mode(restricted_group);
+    check_container_transform(pipeline.planner.dispatch(Show{SvgIdRef{"layer"}}));
+    check_unmoved_box(pipeline.planner.dispatch(Show{SvgIdRef{"box"}}));
     CHECK(pipeline.planner.dispatch(Undo{}).ok());
 }
 

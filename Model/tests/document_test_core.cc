@@ -2,8 +2,24 @@
 
 #include <charconv>
 #include <limits>
+#include <string_view>
 
 namespace document_test {
+
+namespace {
+
+bool holds_element(const std::optional<Node>& payload) {
+    return payload && std::holds_alternative<SVGNode>(*payload);
+}
+
+bool present_text(const MaybeLengthPercentage& value,
+                  std::string_view expected) {
+    const std::optional<LengthPercentage> present =
+        present_length_percentage(value);
+    return present && to_text(*present) == expected;
+}
+
+}  // namespace
 
 void check_number_formatting() {
     CHECK(number_text(1.0F / 3.0F) == "0.333333");
@@ -45,7 +61,7 @@ void check_initial_document() {
     CHECK(document.undo_barred_by_io());
     CHECK(root != no_id);
     const std::optional<Node> payload = document.node(root);
-    CHECK(payload && std::holds_alternative<SVGNode>(*payload));
+    CHECK(holds_element(payload));
     CHECK(document.has_node(root));
     CHECK(!document.has_node(no_id));
     CHECK(child_ids(document, root).empty());
@@ -54,12 +70,8 @@ void check_initial_document() {
     const std::optional<Container::SVG> canvas = canvas_of(document);
     CHECK(canvas.has_value());
     if (!canvas) return;
-    const std::optional<LengthPercentage> width =
-        present_length_percentage(canvas->width);
-    const std::optional<LengthPercentage> height =
-        present_length_percentage(canvas->height);
-    CHECK(width && to_text(*width) == "800");
-    CHECK(height && to_text(*height) == "600");
+    CHECK(present_text(canvas->width, "800"));
+    CHECK(present_text(canvas->height, "600"));
 }
 
 void check_name_overlay() {
