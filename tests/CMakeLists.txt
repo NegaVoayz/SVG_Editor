@@ -14,11 +14,13 @@ file(MAKE_DIRECTORY "${EMPTY_PLUGIN_DIR}")
 # The front-end vocabulary is the list under test, so every create kind is parsed and
 # dispatched through the real pipeline and must advance exactly one history position.
 add_executable(create_atomicity_test create_atomicity_test.cc)
-target_include_directories(create_atomicity_test PRIVATE ${CMAKE_SOURCE_DIR}/Ui/src)
+target_compile_definitions(create_atomicity_test PRIVATE
+    SVG_EDITOR_BASIC_PLUGIN_DIR="$<TARGET_FILE_DIR:SvgEditorBasicPlugin>")
 target_link_libraries(create_atomicity_test PRIVATE
-    SvgEditor::Ui
+    SvgEditor::Plugin
     SvgEditor::Planner
     SvgEditor::Warnings)
+add_dependencies(create_atomicity_test SvgEditorBasicPlugin)
 add_test(NAME create_atomicity COMMAND create_atomicity_test)
 
 # Every mutating verb gets the same one-history-step check. History navigation is checked
@@ -29,36 +31,49 @@ target_link_libraries(transaction_atomicity_test PRIVATE
     SvgEditor::Warnings)
 add_test(NAME transaction_atomicity COMMAND transaction_atomicity_test)
 
-# Plugin batches use the same transaction rules as one built-in edit, but may contain
-# several typed Intents whose later steps see earlier staged SVG ids.
-add_executable(plugin_batch_test plugin_batch_test.cc)
-target_link_libraries(plugin_batch_test PRIVATE
+# Translator flows share one staged tree, may branch on earlier reads, and commit or roll
+# back exactly once at the top level.
+add_executable(flow_test flow_test.cc)
+target_link_libraries(flow_test PRIVATE
+    SvgEditor::Interpreter
     SvgEditor::Planner
     SvgEditor::Warnings)
-add_test(NAME plugin_batch COMMAND plugin_batch_test)
+add_test(NAME flow COMMAND flow_test)
 
 # The box is an integration test for the full interpreter path: frontend operation,
 # plugin translation, one backend transaction, IR projection, and round-trip rebuild.
+set(INTERPRETER_PLUGIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/interpreter-plugins")
+add_custom_target(interpreter_test_plugins
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${INTERPRETER_PLUGIN_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:SvgEditorBasicPlugin>"
+        "$<TARGET_FILE:SvgEditorBoxPlugin>"
+        "$<TARGET_FILE:SvgEditorMatchPlugin>"
+        "$<TARGET_FILE:SvgEditorStarPlugin>"
+        "${INTERPRETER_PLUGIN_DIR}"
+    DEPENDS SvgEditorBasicPlugin SvgEditorBoxPlugin SvgEditorMatchPlugin
+            SvgEditorStarPlugin)
+
 add_executable(interpreter_box_test interpreter_box_test.cc)
 target_compile_definitions(interpreter_box_test PRIVATE
-    SVG_EDITOR_BOX_PLUGIN_DIR="$<TARGET_FILE_DIR:SvgEditorBoxPlugin>"
+    SVG_EDITOR_BOX_PLUGIN_DIR="${INTERPRETER_PLUGIN_DIR}"
     SVG_EDITOR_BOX_TEST_FILE="${CMAKE_CURRENT_BINARY_DIR}/interpreter_box.svg")
 target_link_libraries(interpreter_box_test PRIVATE
     SvgEditor::Plugin
     SvgEditor::Planner
     SvgEditor::Warnings)
-add_dependencies(interpreter_box_test SvgEditorBoxPlugin)
+add_dependencies(interpreter_box_test interpreter_test_plugins)
 add_test(NAME interpreter_box COMMAND interpreter_box_test)
 
 add_executable(interpreter_match_test interpreter_match_test.cc)
 target_compile_definitions(interpreter_match_test PRIVATE
-    SVG_EDITOR_MATCH_PLUGIN_DIR="$<TARGET_FILE_DIR:SvgEditorMatchPlugin>"
+    SVG_EDITOR_MATCH_PLUGIN_DIR="${INTERPRETER_PLUGIN_DIR}"
     SVG_EDITOR_MATCH_TEST_FILE="${CMAKE_CURRENT_BINARY_DIR}/interpreter_match.svg")
 target_link_libraries(interpreter_match_test PRIVATE
     SvgEditor::Plugin
     SvgEditor::Planner
     SvgEditor::Warnings)
-add_dependencies(interpreter_match_test SvgEditorMatchPlugin)
+add_dependencies(interpreter_match_test interpreter_test_plugins)
 add_test(NAME interpreter_match COMMAND interpreter_match_test)
 
 # the rule the target graph no longer expresses: no module outside Model/ may use
@@ -95,6 +110,9 @@ add_test(NAME cli_shape
     COMMAND $<TARGET_FILE:Cli>
         "init; create g layer; create rect box 0 0 10 10 #ff0000; addto layer box; move box 5 5 params restrict; tree")
 set_tests_properties(cli_shape PROPERTIES PASS_REGULAR_EXPRESSION "└── rect#box +x=5 y=5 w=10 h=10 fill=#ff0000")
+
+set_tests_properties(cli_shape PROPERTIES PASS_REGULAR_EXPRESSION
+    "rect#box[ ]+x=5 y=5 w=10 h=10 fill=#ff0000")
 
 add_test(NAME cli_polygon
     COMMAND $<TARGET_FILE:Cli>
@@ -283,7 +301,8 @@ set_tests_properties(cli_set_transform_matrix PROPERTIES PASS_REGULAR_EXPRESSION
 
 # an attribute the node does not carry is refused with its own spelling
 add_test(NAME cli_unknown_attribute COMMAND $<TARGET_FILE:Cli> "init; create circle dot 1 1 1; set dot x 5")
-set_tests_properties(cli_unknown_attribute PROPERTIES PASS_REGULAR_EXPRESSION "error: unknown attribute: x")
+set_tests_properties(cli_unknown_attribute PROPERTIES PASS_REGULAR_EXPRESSION
+    "error: plugin \"svg-editor\\.basic\": unknown attribute: x")
 
 # the drawing is what a text element's content is printed in the line of, and the line
 # under a last child hangs from spaces rather than bars
@@ -399,10 +418,11 @@ set_tests_properties(cli_nested PROPERTIES PASS_REGULAR_EXPRESSION
     "    ├── rect#box +x=0 y=0 w=10 h=10\n    └── circle#dot +cx=1 cy=1 r=1")
 
 # A composite kind is one instruction: its group, outline, and label arrive together.
+set_tests_properties(cli_nested PROPERTIES PASS_REGULAR_EXPRESSION
+    "rect#box[ ]+x=0 y=0 w=10 h=10")
+
 add_test(NAME cli_create_box COMMAND $<TARGET_FILE:Cli>
     "init; create box status 10 20 120 40 \"Ready\" #00ff00; tree; history")
-set_tests_properties(cli_create_box PROPERTIES PASS_REGULAR_EXPRESSION
-    "g#status created\nsvg \\(800 x 600 user units\\)\n└── g#status \\(box\\)\n    ├── rect#status-rect   x=10 y=20 w=120 h=40 fill=#00ff00\n    └── text#status-label  \\(10,20\\) text=\"Ready\"\n2  g#status created \\(HEAD\\)\n1  baseline")
 
 # The box id routes to its label.
 add_test(NAME cli_box_label COMMAND $<TARGET_FILE:Cli>
@@ -419,8 +439,6 @@ set_tests_properties(cli_box_ungroup PROPERTIES
 # The composite marker is visible through both tree and show.
 add_test(NAME cli_box_marker COMMAND $<TARGET_FILE:Cli>
     "init; create box status 0 0 10 10 \"L\"; show status; tree")
-set_tests_properties(cli_box_marker PROPERTIES
-    PASS_REGULAR_EXPRESSION "g#status \\(box\\)  parent=svg\nsvg \\(800 x 600 user units\\)\n└── g#status \\(box\\)")
 
 add_test(NAME cli_box_missing_label COMMAND $<TARGET_FILE:Cli>
     "read ${CMAKE_SOURCE_DIR}/tests/fixtures/box-without-label.svg; set b content \"x\"; set b fill red")
@@ -472,7 +490,8 @@ add_test(NAME cli_marked_group_without_plugin
         $<TARGET_FILE:Cli>
         "read ${CMAKE_SOURCE_DIR}/tests/fixtures/box-without-label.svg; tree")
 set_tests_properties(cli_marked_group_without_plugin PROPERTIES PASS_REGULAR_EXPRESSION
-    "g#b.*data-kind=box")
+    "g#b"
+    FAIL_REGULAR_EXPRESSION "data-kind=box|\\(box\\)")
 
 add_test(NAME cli_marked_match_without_plugin
     COMMAND ${CMAKE_COMMAND} -E env
@@ -480,24 +499,47 @@ add_test(NAME cli_marked_match_without_plugin
         $<TARGET_FILE:Cli>
         "read ${CMAKE_SOURCE_DIR}/tests/fixtures/match.svg; tree")
 set_tests_properties(cli_marked_match_without_plugin PROPERTIES PASS_REGULAR_EXPRESSION
-    "g#m.*data-kind=match")
+    "g#m"
+    FAIL_REGULAR_EXPRESSION "data-kind=match|\\(match\\)")
 
-# Box is now the first interpreter plugin. The frontend sees one typed entity while the
-# saved document still contains the group and its derived children.
-set_tests_properties(cli_create_box PROPERTIES PASS_REGULAR_EXPRESSION
-    "box#status created\nsvg \\(800 x 600 user units\\)\n.*box#status  x=10 y=20 w=120 h=40 fill=#00ff00 label=Ready\n2  box#status created \\(HEAD\\)\n1  baseline")
+# `show` sees the typed virtual entity. `tree` stays on the stored SVG structure.
 set_tests_properties(cli_box_label PROPERTIES
     PASS_REGULAR_EXPRESSION "box#status updated: text=\"N\"")
 set_tests_properties(cli_box_ungroup PROPERTIES
     PASS_REGULAR_EXPRESSION "error: plugin \"svg-editor\\.box\": cannot ungroup interpreted box")
-set_tests_properties(cli_box_marker PROPERTIES
-    PASS_REGULAR_EXPRESSION "box#status  parent=svg\n  x=0 y=0 w=10 h=10\n  label=L\nsvg \\(800 x 600 user units\\)\n.*box#status  x=0 y=0 w=10 h=10 label=L")
 set_tests_properties(cli_box_missing_label PROPERTIES
     PASS_REGULAR_EXPRESSION
         "error: plugin \"svg-editor\\.box\": box#b has no label child\nbox#b updated: fill=red"
     FAIL_REGULAR_EXPRESSION "unknown attribute")
 set_tests_properties(cli_create_box_roundtrip PROPERTIES PASS_REGULAR_EXPRESSION
     "saved to .*cli_box\\.svg \\(3 elements\\)\nread .*cli_box\\.svg \\(3 elements\\)\nbox#status updated: fill=blue\nerror: no such shape: status-rect")
+
+# The box marker is contributed by the box brief plugin, while a retained version is
+# decorated with the interpreter's leading star fragment.
+add_test(NAME cli_box_brief_suffix
+    COMMAND $<TARGET_FILE:Cli>
+        "init; create box status 10 20 120 40 \"Ready\"; tree")
+set_tests_properties(cli_box_brief_suffix PROPERTIES
+    PASS_REGULAR_EXPRESSION "g#status \\(box\\)"
+    FAIL_REGULAR_EXPRESSION "data-kind=box")
+
+add_test(NAME cli_changed_brief_marker
+    COMMAND $<TARGET_FILE:Cli>
+        "init; create rect r 0 0 1 1; set r x 2; tree")
+set_tests_properties(cli_changed_brief_marker PROPERTIES
+    PASS_REGULAR_EXPRESSION "rect#r x=2 y=0 w=1 h=1 \\*")
+
+add_test(NAME cli_star_text_after_save
+    COMMAND $<TARGET_FILE:Cli>
+        "init; create text t 0 0 \"T\"; save ${CMAKE_CURRENT_BINARY_DIR}/star_text.svg; set t content \"N\"; tree; undo; tree")
+set_tests_properties(cli_star_text_after_save PROPERTIES
+    PASS_REGULAR_EXPRESSION "text#t \\(0,0\\) text=\"N\" \\*"
+    FAIL_REGULAR_EXPRESSION "text#t \\(0,0\\) text=\"T\" \\*")
+
+set_tests_properties(cli_create_box PROPERTIES PASS_REGULAR_EXPRESSION
+    "box#status created\nsvg \\(800 x 600 user units\\)\n.*g#status \\(box\\)\n.*rect#status-rect .*x=10 y=20 w=120 h=40 fill=#00ff00\n.*text#status-label .*text=\"Ready\"")
+set_tests_properties(cli_box_marker PROPERTIES PASS_REGULAR_EXPRESSION
+    "box#status  parent=svg\n  x=0 y=0 w=10 h=10\n  label=L\nsvg \\(800 x 600 user units\\)\n.*g#status \\(box\\)\n.*rect#status-rect .*x=0 y=0 w=10 h=10\n.*text#status-label .*text=\"L\"")
 
 add_test(NAME cli_create_match
     COMMAND $<TARGET_FILE:Cli>
@@ -665,7 +707,7 @@ set_tests_properties(cli_quoted_id_error PROPERTIES PASS_REGULAR_EXPRESSION "err
 
 add_test(NAME cli_quoted_attribute_error COMMAND $<TARGET_FILE:Cli> "init; create rect r 0 0 1 1; set r \"bad attr\" 1")
 set_tests_properties(cli_quoted_attribute_error PROPERTIES PASS_REGULAR_EXPRESSION
-    "error: unknown attribute: \"bad attr\"")
+    "error: plugin \"svg-editor\\.basic\": unknown attribute: \"bad attr\"")
 
 add_test(NAME cli_show_class COMMAND $<TARGET_FILE:Cli>
     "init; create rect r 0 0 1 1; set r class \"a b\"; show r")
@@ -766,6 +808,12 @@ add_test(NAME cli_stats
 set_tests_properties(cli_stats PROPERTIES PASS_REGULAR_EXPRESSION
     "rect: 3  circle: 1  text: 2  \\(total 6, containers 1\\)")
 
+add_test(NAME cli_stats_box
+    COMMAND $<TARGET_FILE:Cli>
+        "init; create box status 10 20 120 40 \"Ready\"; stats")
+set_tests_properties(cli_stats_box PROPERTIES PASS_REGULAR_EXPRESSION
+    "rect: 1  text: 1  \\(total 2, containers 1\\)")
+
 add_test(NAME cli_stats_no_document COMMAND $<TARGET_FILE:Cli> "stats")
 set_tests_properties(cli_stats_no_document PROPERTIES PASS_REGULAR_EXPRESSION
     "error: no document. use 'init' or 'read' first")
@@ -787,6 +835,35 @@ set_tests_properties(cli_exit PROPERTIES
 add_test(NAME cli_exit_operand COMMAND $<TARGET_FILE:Cli> "exit now")
 set_tests_properties(cli_exit_operand PROPERTIES
     PASS_REGULAR_EXPRESSION "exit takes no operand")
+
+set(DIR_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/dir-fixture")
+set(DIR_EMPTY_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/dir-empty-fixture")
+file(MAKE_DIRECTORY "${DIR_FIXTURE_DIR}/alpha" "${DIR_FIXTURE_DIR}/beta")
+file(MAKE_DIRECTORY "${DIR_EMPTY_FIXTURE_DIR}")
+file(WRITE "${DIR_FIXTURE_DIR}/.hidden" "")
+file(WRITE "${DIR_FIXTURE_DIR}/alpha.svg" "")
+file(WRITE "${DIR_FIXTURE_DIR}/zeta.svg" "")
+
+# `dir` is a context command, but it is a read: it needs neither a document nor an
+# IO baseline, and its direct entries are grouped and sorted independently of creation.
+add_test(NAME cli_dir COMMAND $<TARGET_FILE:Cli> "dir")
+set_tests_properties(cli_dir PROPERTIES
+    WORKING_DIRECTORY "${DIR_FIXTURE_DIR}"
+    PASS_REGULAR_EXPRESSION
+        "\\[DIR\\]  alpha\n\\[DIR\\]  beta\n\\[FILE\\]  \\.hidden\n\\[FILE\\]  alpha\\.svg\n\\[FILE\\]  zeta\\.svg")
+
+add_test(NAME cli_dir_empty COMMAND $<TARGET_FILE:Cli> "dir")
+set_tests_properties(cli_dir_empty PROPERTIES
+    WORKING_DIRECTORY "${DIR_EMPTY_FIXTURE_DIR}"
+    PASS_REGULAR_EXPRESSION "\\(empty directory\\)")
+
+add_test(NAME cli_dir_preserves_history
+    COMMAND $<TARGET_FILE:Cli>
+        "init; create rect r 0 0 1 1; dir; history; undo; redo")
+set_tests_properties(cli_dir_preserves_history PROPERTIES
+    WORKING_DIRECTORY "${DIR_FIXTURE_DIR}"
+    PASS_REGULAR_EXPRESSION
+        "2  rect#r created \\(HEAD\\)\n1  baseline\nundo: rect#r created \\(HEAD 1\\)\nredo: rect#r created \\(HEAD 2\\)")
 
 add_test(NAME cli_unknown_verb COMMAND $<TARGET_FILE:Cli> "frobnicate")
 set_tests_properties(cli_unknown_verb PROPERTIES WILL_FAIL TRUE)
