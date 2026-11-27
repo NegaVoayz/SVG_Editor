@@ -21,6 +21,25 @@ using namespace svg_editor::basic_plugin;
 using namespace svg_editor::interpreter;
 
 constexpr std::string_view plugin_id = "svg-editor.basic";
+constexpr std::array shape_names{
+    std::string_view{"svg"},      std::string_view{"g"},
+    std::string_view{"defs"},     std::string_view{"symbol"},
+    std::string_view{"switch"},   std::string_view{"rect"},
+    std::string_view{"circle"},   std::string_view{"ellipse"},
+    std::string_view{"line"},     std::string_view{"polygon"},
+    std::string_view{"text"},     std::string_view{"tspan"},
+    std::string_view{"textPath"},
+};
+constexpr std::array command_names{
+    std::string_view{"create rect"},   std::string_view{"create circle"},
+    std::string_view{"create ellipse"}, std::string_view{"create line"},
+    std::string_view{"create polygon"}, std::string_view{"create text"},
+    std::string_view{"create g"},
+};
+constexpr std::array decorator_names{plugin_id};
+constexpr std::array attribute_names{plugin_id};
+constexpr plugin::PluginManifest manifest{
+    plugin_id, shape_names, command_names, decorator_names, attribute_names};
 
 struct CreateCommand {
     std::string_view phrase;
@@ -61,6 +80,11 @@ std::generator<std::string> brief(const ir::Entity& entity,
 
 SVG_EDITOR_PLUGIN_EXPORT std::uint32_t svg_editor_plugin_abi_version() {
     return svg_editor::plugin::abi_version;
+}
+
+SVG_EDITOR_PLUGIN_EXPORT const svg_editor::plugin::PluginManifest*
+svg_editor_plugin_manifest() {
+    return &manifest;
 }
 
 SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_commands(

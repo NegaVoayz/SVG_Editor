@@ -1,3 +1,4 @@
+#include <array>
 #include <cstdint>
 #include <generator>
 #include <stdexcept>
@@ -14,6 +15,11 @@ using namespace svg_editor;
 using namespace svg_editor::interpreter;
 
 constexpr std::string_view plugin_id = "svg-editor.modified-star";
+constexpr std::array decorators{
+    plugin_id,
+};
+constexpr plugin::PluginManifest manifest{
+    plugin_id, {}, {}, decorators, {}};
 
 bool changed(ReadIntentFlow& flow, NodeRef node) {
     const Outcome outcome = flow.execute(HasChanged{node});
@@ -61,6 +67,11 @@ std::generator<std::string> modified_star(const ir::Entity& entity,
 
 SVG_EDITOR_PLUGIN_EXPORT std::uint32_t svg_editor_plugin_abi_version() {
     return svg_editor::plugin::abi_version;
+}
+
+SVG_EDITOR_PLUGIN_EXPORT const svg_editor::plugin::PluginManifest*
+svg_editor_plugin_manifest() {
+    return &manifest;
 }
 
 SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_briefs(

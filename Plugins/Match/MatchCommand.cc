@@ -21,32 +21,57 @@ std::span<const std::string> command_arguments(
     return arguments.empty() ? arguments : arguments.subspan(1);
 }
 
+struct ParentArgument {
+    ir::EntityRef parent = ir::EntityRef::root();
+    bool named = false;
+    std::size_t count = 0;
+};
+
+bool has_parent_argument(std::span<const std::string> words) {
+    return words.size() >= 2 && words[words.size() - 2] == "in";
+}
+
+ParentArgument parent_argument(std::span<const std::string> words) {
+    ParentArgument result;
+    result.count = words.size();
+    if (!has_parent_argument(words)) return result;
+    result.parent = words.back() == "/" ? ir::EntityRef::root()
+                                        : ir::EntityRef::named(words.back());
+    result.named = true;
+    result.count -= 2;
+    return result;
+}
+
+std::optional<LengthPercentage> length_word(std::string_view word,
+                                            std::string& error) {
+    const std::optional<LengthPercentage> parsed = ir::parse_length(word);
+    if (!parsed) error = "cannot read '" + std::string{word} + "' as a length";
+    return parsed;
+}
+
+std::optional<std::array<LengthPercentage, 2>> match_point(
+    std::span<const std::string> words, std::string& error) {
+    return length_word(words[1], error).and_then(
+        [&](const LengthPercentage& x) {
+            return length_word(words[2], error).transform(
+                [&](const LengthPercentage& y) {
+                    return std::array<LengthPercentage, 2>{x, y};
+                });
+        });
+}
+
 std::optional<MatchCreate> parse_arguments(
     std::span<const std::string> words, std::string& error) {
-    std::size_t count = words.size();
-    ir::EntityRef parent = ir::EntityRef::root();
-    bool parent_named = false;
-    if (count >= 2 && words[count - 2] == "in") {
-        parent = words.back() == "/"
-                     ? ir::EntityRef::root()
-                     : ir::EntityRef::named(words.back());
-        parent_named = true;
-        count -= 2;
-    }
-    if (count != 3) {
+    const ParentArgument where = parent_argument(words);
+    if (where.count != 3) {
         error = "create match takes '<id> <x> <y> [in <gid>]'";
         return std::nullopt;
     }
-    const auto length = [&](std::string_view word)
-        -> std::optional<LengthPercentage> {
-        const std::optional<LengthPercentage> parsed = ir::parse_length(word);
-        if (!parsed) error = "cannot read '" + std::string{word} + "' as a length";
-        return parsed;
-    };
-    const std::optional<LengthPercentage> x = length(words[1]);
-    const std::optional<LengthPercentage> y = length(words[2]);
-    if (!x || !y) return std::nullopt;
-    return MatchCreate{words[0], *x, *y, parent, parent_named};
+    const std::optional<std::array<LengthPercentage, 2>> point =
+        match_point(words, error);
+    if (!point) return std::nullopt;
+    return MatchCreate{words[0], (*point)[0], (*point)[1], where.parent,
+                       where.named};
 }
 
 std::optional<ir::Result> run(ir::Flow& flow, ir::Operation operation) {

@@ -80,14 +80,35 @@ inline bool child_of(const NodeView& node, std::string_view parent) {
     return node.parent && node.parent->shape.identity_attr.id == parent;
 }
 
-inline std::optional<std::string> group_kind(const NodeView& node) {
+inline const Shape* geometry_of(const NodeView& node) {
     const ElementShape* shape = shape_of(node);
-    if (shape == nullptr) return std::nullopt;
+    return shape == nullptr ? nullptr : std::get_if<Shape>(&shape->data);
+}
+
+template<typename Specific>
+inline const Specific* shape_specific(const NodeView& node) {
+    const Shape* geometry = geometry_of(node);
+    return geometry == nullptr ? nullptr
+                               : std::get_if<Specific>(&geometry->specific);
+}
+
+inline const Container::Group* group_of(const NodeView& node) {
+    const ElementShape* shape = shape_of(node);
+    if (shape == nullptr) return nullptr;
     const auto* container = std::get_if<ContainerShape>(&shape->data);
-    if (container == nullptr) return std::nullopt;
-    const auto* group = std::get_if<Container::Group>(&container->specific);
+    if (container == nullptr) return nullptr;
+    return std::get_if<Container::Group>(&container->specific);
+}
+
+inline std::optional<std::string> group_kind(const NodeView& node) {
+    const Container::Group* group = group_of(node);
     return group == nullptr ? std::nullopt
                             : std::optional<std::string>{group->data_kind};
+}
+
+inline bool is_group_kind(const std::optional<std::string>& kind,
+                          std::string_view expected) {
+    return kind && *kind == expected;
 }
 
 inline ir::Result failure(std::string_view plugin, std::string code,

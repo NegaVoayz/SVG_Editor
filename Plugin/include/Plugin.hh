@@ -30,6 +30,8 @@ inline constexpr std::string_view register_operations_symbol =
     "svg_editor_register_operations";
 inline constexpr std::string_view register_briefs_symbol =
     "svg_editor_register_briefs";
+inline constexpr std::string_view manifest_symbol =
+    "svg_editor_plugin_manifest";
 
 using ParsedCommandView = interpreter::ParsedCommandView;
 using CommandOutput = interpreter::CommandOutput;
@@ -47,6 +49,16 @@ struct CommandRegistration {
     EffectHint effect = EffectHint::Reads;
     UserCommandHandler execute;
     bool builtin = false;
+};
+
+// A native module's declared contribution surface. Configuration loading compares
+// these lists with the callbacks it actually stages before publishing the batch.
+struct PluginManifest {
+    std::string_view name;
+    std::span<const std::string_view> shapes;
+    std::span<const std::string_view> commands;
+    std::span<const std::string_view> decorators;
+    std::span<const std::string_view> attributes;
 };
 
 struct RegistrationStringHash {
@@ -131,6 +143,7 @@ using RegisterFunction = void (*)(CommandSet&);
 using RegisterDataFunction = void (*)(interpreter::DataPluginSet&);
 using RegisterOperationsFunction = void (*)(interpreter::OperationPluginSet&);
 using RegisterBriefsFunction = void (*)(interpreter::BriefPluginSet&);
+using ManifestFunction = const PluginManifest* (*)();
 
 }  // namespace svg_editor::plugin
 

@@ -7,6 +7,7 @@
 #include <expected>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -46,6 +47,12 @@ struct InstructionSlice {
     std::string_view instruction;
     std::string_view remainder;
     bool at_end;
+};
+
+struct CommandLineOptions {
+    std::optional<std::filesystem::path> config;
+    int instruction_start = 1;
+    std::string error;
 };
 
 std::expected<svg_editor::ir::Operation, svg_editor::ir::Failure>
@@ -219,6 +226,10 @@ bool should_stop(const InstructionResult& result,
     return slice.at_end;
 }
 
+bool both_ok(bool result_ok, bool previous_ok) {
+    return result_ok && previous_ok;
+}
+
 SessionResult run_instructions(
     svg_editor::interpreter::Interpreter& interpreter,
     svg_editor::plugin::PluginRuntime& plugins,
@@ -231,7 +242,7 @@ SessionResult run_instructions(
         const InstructionResult result =
             run_instruction(interpreter, plugins, commands, zoom,
                             slice.instruction);
-        ok = result.ok && ok;
+        ok = both_ok(result.ok, ok);
         if (should_stop(result, slice)) return {ok, result.stop};
         remaining = slice.remainder;
     }
@@ -253,10 +264,10 @@ std::filesystem::path plugins_directory() {
     return svg_editor::plugin::PluginRuntime::executable_plugins_directory();
 }
 
-std::string join_arguments(int argc, char** argv) {
+std::string join_arguments(int start, int argc, char** argv) {
     std::string instructions;
-    for (int index = 1; index < argc; ++index) {
-        if (index > 1) instructions += ' ';
+    for (int index = start; index < argc; ++index) {
+        if (index > start) instructions += ' ';
         instructions += argv[index];
     }
     return instructions;
@@ -265,28 +276,73 @@ std::string join_arguments(int argc, char** argv) {
 bool run_batch(svg_editor::interpreter::Interpreter& interpreter,
                svg_editor::plugin::PluginRuntime& plugins,
                const CoreCommandRegistry& commands, float& zoom,
-               int argc, char** argv) {
+               int start, int argc, char** argv) {
     return run_instructions(interpreter, plugins, commands, zoom,
-                            join_arguments(argc, argv))
+                            join_arguments(start, argc, argv))
         .ok;
+}
+
+bool requests_config(int argc, char** argv) {
+    if (argc <= 1) return false;
+    return std::string_view{argv[1]} == "--config";
+}
+
+CommandLineOptions command_line_options(int argc, char** argv) {
+    CommandLineOptions result;
+    if (!requests_config(argc, argv)) return result;
+    if (argc <= 2) {
+        result.error = "--config needs a path";
+        return result;
+    }
+    result.config = std::filesystem::path{argv[2]};
+    result.instruction_start = 3;
+    return result;
+}
+
+bool load_plugins(svg_editor::plugin::PluginRuntime& plugins,
+                  const CommandLineOptions& options) {
+    if (!options.config) {
+        plugins.load(plugins_directory());
+        return true;
+    }
+    return plugins.load_config(*options.config);
+}
+
+void print_plugin_messages(
+    svg_editor::plugin::PluginRuntime& plugins, bool config_loaded) {
+    const char* prefix = config_loaded ? "warning: " : "error: ";
+    for (const std::string& warning : plugins.warnings()) {
+        std::cerr << prefix << warning << "\n";
+    }
+}
+
+bool read_line(std::string& line) {
+    std::cout << "svg> " << std::flush;
+    return static_cast<bool>(std::getline(std::cin, line));
 }
 
 void run_interactive(svg_editor::interpreter::Interpreter& interpreter,
                      svg_editor::plugin::PluginRuntime& plugins,
                      const CoreCommandRegistry& commands, float& zoom) {
-    for (;;) {
-        std::cout << "svg> " << std::flush;
-        std::string line;
-        if (!std::getline(std::cin, line)) break;
+    std::string line;
+    while (read_line(line)) {
         if (run_instructions(interpreter, plugins, commands, zoom, line).exited) {
             break;
         }
     }
 }
 
+int exit_code(bool ok) { return ok ? 0 : 1; }
+
 }  // namespace
 
 int run_cli(int argc, char** argv) {
+    const CommandLineOptions options = command_line_options(argc, argv);
+    if (!options.error.empty()) {
+        std::cerr << "error: " << options.error << "\n";
+        return 1;
+    }
+
     Document document;
     Editor editor{document};
     FileSystem file_system{document};
@@ -298,14 +354,12 @@ int run_cli(int argc, char** argv) {
         interpreter, built_in_names(commands)};
     active_commands = &commands;
     register_core_commands(plugins, commands);
-    plugins.load(plugins_directory());
-    for (const std::string& warning : plugins.warnings()) {
-        std::cerr << "warning: " << warning << "\n";
-    }
+    const bool config_loaded = load_plugins(plugins, options);
+    print_plugin_messages(plugins, config_loaded);
 
-    if (argc > 1) {
-        return run_batch(interpreter, plugins, commands, zoom, argc, argv) ? 0
-                                                                         : 1;
+    if (argc > options.instruction_start) {
+        return exit_code(run_batch(interpreter, plugins, commands, zoom,
+                                   options.instruction_start, argc, argv));
     }
     std::cout << "svg-editor " SVG_EDITOR_VERSION
               << " \xE2\x80\x94 type 'help' for commands\n";

@@ -1,13 +1,17 @@
 #include "PluginRuntime.hh"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <exception>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace svg_editor::plugin {
 
@@ -21,12 +25,118 @@ bool valid_plugin_id(std::string_view id) {
     });
 }
 
+using Names = std::vector<std::string_view>;
+
+void sort_unique(Names& names) {
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+}
+
+Names registered_commands(const CommandSet& commands) {
+    Names names;
+    for (const CommandRegistration& command : commands.commands()) {
+        names.push_back(command.name);
+    }
+    sort_unique(names);
+    return names;
+}
+
+Names registered_shapes(const interpreter::DataPluginSet& data) {
+    Names names;
+    for (const interpreter::DataRegistration& registration :
+         data.registrations()) {
+        names.push_back(registration.descriptor.display_name);
+    }
+    sort_unique(names);
+    return names;
+}
+
+Names registered_decorators(const interpreter::BriefPluginSet& briefs) {
+    Names names;
+    for (const interpreter::BriefRegistration& registration :
+         briefs.registrations()) {
+        names.push_back(registration.plugin_id);
+    }
+    sort_unique(names);
+    return names;
+}
+
+bool sets_set_property(const interpreter::OperationRegistration& registration) {
+    return std::ranges::any_of(
+        registration.handlers, [](const auto& handler) {
+            return handler.kind == ir::OperationKind::SetProperty;
+        });
+}
+
+Names registered_attributes(
+    const interpreter::OperationPluginSet& operations) {
+    Names names;
+    for (const interpreter::OperationRegistration& registration :
+         operations.registrations()) {
+        if (sets_set_property(registration)) {
+            names.push_back(registration.plugin_id);
+        }
+    }
+    sort_unique(names);
+    return names;
+}
+
+std::string join_names(const Names& names) {
+    std::string text;
+    for (const std::string_view name : names) {
+        if (!text.empty()) text += ", ";
+        text += name;
+    }
+    return text;
+}
+
+bool same_names(std::span<const std::string_view> declared,
+                Names registered) {
+    Names expected(declared.begin(), declared.end());
+    sort_unique(expected);
+    return expected == registered;
+}
+
+struct ManifestCategory {
+    std::string_view name;
+    std::span<const std::string_view> declared;
+    Names registered;
+};
+
+std::optional<std::string> manifest_problem(
+    const PluginManifest& manifest, const CommandSet& commands,
+    const interpreter::DataPluginSet& data,
+    const interpreter::OperationPluginSet& operations,
+    const interpreter::BriefPluginSet& briefs) {
+    std::array categories{
+        ManifestCategory{"commands", manifest.commands,
+                         registered_commands(commands)},
+        ManifestCategory{"shapes", manifest.shapes,
+                         registered_shapes(data)},
+        ManifestCategory{"decorators", manifest.decorators,
+                         registered_decorators(briefs)},
+        ManifestCategory{"attributes", manifest.attributes,
+                         registered_attributes(operations)},
+    };
+    for (const ManifestCategory& category : categories) {
+        if (same_names(category.declared, category.registered)) continue;
+        const Names declared(category.declared.begin(),
+                             category.declared.end());
+        return "plugin manifest mismatch: " + std::string{manifest.name} +
+               " (" + std::string{category.name} + " declared: " +
+               join_names(declared) +
+               "; registered: " + join_names(category.registered) + ")";
+    }
+    return std::nullopt;
+}
+
 }  // namespace
 
 bool PluginRuntime::load_registrations(
     RegisterFunction register_commands, RegisterDataFunction register_data,
     RegisterOperationsFunction register_operations,
     RegisterBriefsFunction register_briefs,
+    ManifestFunction manifest, bool require_manifest,
     const std::filesystem::path& path) {
     CommandSet staged_commands;
     interpreter::DataPluginSet staged_data;
@@ -55,6 +165,17 @@ bool PluginRuntime::load_registrations(
                             std::move(message));
         invalid = true;
     };
+    const PluginManifest* declared =
+        manifest == nullptr ? nullptr : manifest();
+    if (require_manifest && declared == nullptr) {
+        reject("missing plugin manifest");
+    }
+    if (declared != nullptr) {
+        const std::optional<std::string> problem = manifest_problem(
+            *declared, staged_commands, staged_data, staged_operations,
+            staged_briefs);
+        if (problem) reject(*problem);
+    }
     for (const std::string& warning : staged_commands.warnings()) {
         reject(warning);
     }

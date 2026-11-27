@@ -16,6 +16,42 @@ namespace {
 using namespace svg_editor;
 
 #if FIXTURE_COMMANDS
+#if FIXTURE_LATE_COMMAND_FAILURE
+constexpr std::array command_manifest{
+    std::string_view{"late-valid"},
+};
+#elif FIXTURE_SECOND || FIXTURE_DATA
+constexpr std::array command_manifest{
+    std::string_view{"firstwin"},
+    std::string_view{"echoargs"},
+};
+#else
+constexpr std::array command_manifest{
+    std::string_view{"firstwin"}, std::string_view{"echoargs"},
+    std::string_view{"make"},     std::string_view{"badread"},
+    std::string_view{"say"},      std::string_view{"one"},
+    std::string_view{"explode"},
+};
+#endif
+#else
+constexpr std::array<std::string_view, 0> command_manifest{};
+#endif
+
+#if FIXTURE_DATA
+constexpr std::array shape_manifest{
+    std::string_view{"fixture"},
+};
+#else
+constexpr std::array<std::string_view, 0> shape_manifest{};
+#endif
+
+constexpr std::array<std::string_view, 0> decorator_manifest{};
+constexpr std::array<std::string_view, 0> attribute_manifest{};
+constexpr plugin::PluginManifest manifest{
+    std::string_view{"fixture.plugin"}, shape_manifest, command_manifest,
+    decorator_manifest, attribute_manifest};
+
+#if FIXTURE_COMMANDS
 plugin::CommandResult first(plugin::ParsedCommandView, ir::ReadFlow&) {
 #if FIXTURE_SECOND
     return plugin::CommandOutput{"second"};
@@ -119,6 +155,11 @@ void add_command(svg_editor::plugin::CommandSet& commands,
 
 SVG_EDITOR_PLUGIN_EXPORT std::uint32_t svg_editor_plugin_abi_version() {
     return svg_editor::plugin::abi_version;
+}
+
+SVG_EDITOR_PLUGIN_EXPORT const svg_editor::plugin::PluginManifest*
+svg_editor_plugin_manifest() {
+    return &manifest;
 }
 
 #if FIXTURE_COMMANDS

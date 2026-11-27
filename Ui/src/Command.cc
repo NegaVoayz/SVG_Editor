@@ -43,7 +43,6 @@ constexpr std::array plugins{
     CoreCommandPlugin{"init", register_init_command},
     CoreCommandPlugin{"read", register_read_command},
     CoreCommandPlugin{"save", register_save_command},
-    CoreCommandPlugin{"dir", register_dir_command},
 };
 
 }  // namespace

@@ -16,6 +16,12 @@
 #ifndef SVG_EDITOR_PLUGIN_TEST_DIR
 #error "SVG_EDITOR_PLUGIN_TEST_DIR is required"
 #endif
+#ifndef SVG_EDITOR_PLUGIN_CONFIG_ENABLED
+#error "SVG_EDITOR_PLUGIN_CONFIG_ENABLED is required"
+#endif
+#ifndef SVG_EDITOR_PLUGIN_CONFIG_MANIFEST
+#error "SVG_EDITOR_PLUGIN_CONFIG_MANIFEST is required"
+#endif
 namespace {
 
 int failures = 0;
@@ -173,8 +179,46 @@ void check_loaded_commands() {
     check_one_and_failure(document, runtime);
 }
 
+void check_config_loading() {
+    Document document;
+    Editor editor{document};
+    FileSystem files{document};
+    Planner planner{document, editor, files};
+    svg_editor::interpreter::Interpreter interpreter{planner};
+    const std::array<std::string_view, 1> reserved{{"tree"}};
+    svg_editor::plugin::PluginRuntime runtime{interpreter, reserved};
+    CHECK(runtime.load_config(SVG_EDITOR_PLUGIN_CONFIG_ENABLED));
+    CHECK(runtime.has_command("firstwin"));
+    CHECK(runtime.has_command("echoargs"));
+    CHECK(!runtime.has_command("late-valid"));
+}
+
+void check_config_rollback() {
+    Document document;
+    Editor editor{document};
+    FileSystem files{document};
+    Planner planner{document, editor, files};
+    svg_editor::interpreter::Interpreter interpreter{planner};
+    const std::array<std::string_view, 1> reserved{{"tree"}};
+    svg_editor::plugin::PluginRuntime runtime{interpreter, reserved};
+    CHECK(!runtime.load_config(SVG_EDITOR_PLUGIN_CONFIG_ROLLBACK));
+    CHECK(!runtime.has_command("firstwin"));
+    CHECK(has_warning(runtime.warnings(), "plugin not found: missing"));
+    CHECK(has_warning(runtime.warnings(), "plugin config rejected"));
+
+    CHECK(!runtime.load_config(SVG_EDITOR_PLUGIN_CONFIG_INVALID));
+    CHECK(has_warning(runtime.warnings(), "invalid plugin config"));
+
+    CHECK(!runtime.load_config(SVG_EDITOR_PLUGIN_CONFIG_MANIFEST));
+    CHECK(has_warning(runtime.warnings(),
+                      "plugin manifest mismatch: fixture.mismatch"));
+    CHECK(!runtime.has_command("actual"));
+}
+
 int main() {
     check_loaded_registry();
     check_loaded_commands();
+    check_config_loading();
+    check_config_rollback();
     return failures == 0 ? 0 : 1;
 }

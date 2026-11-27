@@ -15,7 +15,6 @@ add_library(Ui
     src/Commands/Canvas.cc
     src/Commands/Checkout.cc
     src/Commands/Delete.cc
-    src/Commands/Dir.cc
     src/Commands/Front.cc
     src/Commands/Group.cc
     src/Commands/Help.cc

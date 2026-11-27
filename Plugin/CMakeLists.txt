@@ -14,7 +14,8 @@ target_link_libraries(PluginApi
 add_library(Plugin
     src/Runtime.cc
     src/PluginRuntimeLoad.cc
-    src/PluginRegistration.cc)
+    src/PluginRegistration.cc
+    src/PluginConfig.cc)
 add_library(SvgEditor::Plugin ALIAS Plugin)
 target_link_libraries(Plugin
     PUBLIC

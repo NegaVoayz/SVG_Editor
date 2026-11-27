@@ -1,5 +1,6 @@
 #include "BoxCommon.hh"
 
+#include <array>
 #include <cstdint>
 #include <stdexcept>
 #include <utility>
@@ -7,8 +8,32 @@
 
 #include "Plugin.hh"
 
+namespace {
+
+constexpr std::array shapes{
+    std::string_view{"box"},
+};
+constexpr std::array commands{
+    std::string_view{"create box"},
+};
+constexpr std::array decorators{
+    svg_editor::box_plugin::plugin_id,
+};
+constexpr std::array attributes{
+    svg_editor::box_plugin::plugin_id,
+};
+constexpr svg_editor::plugin::PluginManifest manifest{
+    svg_editor::box_plugin::plugin_id, shapes, commands, decorators, attributes};
+
+}  // namespace
+
 SVG_EDITOR_PLUGIN_EXPORT std::uint32_t svg_editor_plugin_abi_version() {
     return svg_editor::plugin::abi_version;
+}
+
+SVG_EDITOR_PLUGIN_EXPORT const svg_editor::plugin::PluginManifest*
+svg_editor_plugin_manifest() {
+    return &manifest;
 }
 
 SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_commands(

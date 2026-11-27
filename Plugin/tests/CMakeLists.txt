@@ -1,6 +1,14 @@
 set(PLUGIN_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/plugins")
 file(MAKE_DIRECTORY "${PLUGIN_FIXTURE_DIR}")
 file(WRITE "${PLUGIN_FIXTURE_DIR}/badload.dll" "this is not a DLL")
+file(WRITE "${PLUGIN_FIXTURE_DIR}/config-enabled.json"
+    "{\"plugins\":[{\"module\":\"a_commands\"},{\"module\":\"b_commands\",\"enabled\":false},{\"module\":\"c_data\",\"options\":{\"ignored\":true}}]}")
+file(WRITE "${PLUGIN_FIXTURE_DIR}/config-rollback.json"
+    "{\"plugins\":[{\"module\":\"a_commands\"},{\"module\":\"missing\"}]}")
+file(WRITE "${PLUGIN_FIXTURE_DIR}/config-invalid.json"
+    "{\"plugins\":[")
+file(WRITE "${PLUGIN_FIXTURE_DIR}/config-manifest.json"
+    "{\"plugins\":[{\"module\":\"manifest_mismatch\"}]}")
 
 function(add_plugin_fixture target output commands second data operations bad type_id)
     add_library(${target} MODULE Fixture.cc FixtureColor.cc)
@@ -63,9 +71,22 @@ set_target_properties(PluginFixtureBadAbi PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${PLUGIN_FIXTURE_DIR}")
 target_link_libraries(PluginFixtureBadAbi PRIVATE SvgEditor::PluginApi SvgEditor::Warnings)
 
+add_library(PluginFixtureManifestMismatch MODULE ManifestMismatch.cc)
+set_target_properties(PluginFixtureManifestMismatch PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "manifest_mismatch"
+    RUNTIME_OUTPUT_DIRECTORY "${PLUGIN_FIXTURE_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY "${PLUGIN_FIXTURE_DIR}")
+target_link_libraries(PluginFixtureManifestMismatch PRIVATE
+    SvgEditor::PluginApi SvgEditor::Warnings)
+
 add_executable(plugin_runtime_test plugin_runtime_test.cc)
 target_compile_definitions(plugin_runtime_test PRIVATE
-    SVG_EDITOR_PLUGIN_TEST_DIR="${PLUGIN_FIXTURE_DIR}")
+    SVG_EDITOR_PLUGIN_TEST_DIR="${PLUGIN_FIXTURE_DIR}"
+    SVG_EDITOR_PLUGIN_CONFIG_ENABLED="${PLUGIN_FIXTURE_DIR}/config-enabled.json"
+    SVG_EDITOR_PLUGIN_CONFIG_ROLLBACK="${PLUGIN_FIXTURE_DIR}/config-rollback.json"
+    SVG_EDITOR_PLUGIN_CONFIG_INVALID="${PLUGIN_FIXTURE_DIR}/config-invalid.json"
+    SVG_EDITOR_PLUGIN_CONFIG_MANIFEST="${PLUGIN_FIXTURE_DIR}/config-manifest.json")
 target_link_libraries(plugin_runtime_test PRIVATE
     SvgEditor::Plugin
     SvgEditor::Planner
@@ -80,6 +101,7 @@ add_dependencies(plugin_runtime_test
     PluginFixtureSelectorConflict
     PluginFixtureLateCommand
     PluginFixtureBadAbi
+    PluginFixtureManifestMismatch
     SvgEditorBasicPlugin)
 add_custom_command(TARGET plugin_runtime_test POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

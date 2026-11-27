@@ -72,6 +72,19 @@ std::variant<ir::Value, ir::Result> fill_of(ir::Flow& flow,
     return *value;
 }
 
+bool write_text_fields(interpreter::IntentFlow& intents, const NodeRef& text,
+                       const std::string& word) {
+    if (!intents.execute(Set<edit_field::X>{
+            text, Length{0.0F, Length::Unit::UserUnit}}).ok()) {
+        return false;
+    }
+    if (!intents.execute(Set<edit_field::Y>{
+            text, Length{0.0F, Length::Unit::UserUnit}}).ok()) {
+        return false;
+    }
+    return intents.execute(Set<edit_field::Content>{text, word}).ok();
+}
+
 ir::Result add_color_text(ir::Flow& flow, interpreter::IntentFlow& intents,
                           const std::string& id, const ir::Value& fill) {
     const std::string text_id = id + "-color";
@@ -81,13 +94,7 @@ ir::Result add_color_text(ir::Flow& flow, interpreter::IntentFlow& intents,
         return std::move(*failed);
     }
     const NodeRef text{SvgIdRef{text_id}};
-    const bool written =
-        intents.execute(Set<edit_field::X>{
-            text, Length{0.0F, Length::Unit::UserUnit}}).ok() &&
-        intents.execute(Set<edit_field::Y>{
-            text, Length{0.0F, Length::Unit::UserUnit}}).ok() &&
-        intents.execute(Set<edit_field::Content>{text, word}).ok();
-    if (!written) {
+    if (!write_text_fields(intents, text, word)) {
         return ir::Result{
             ir::ResultKind::Unknown,
             ir::Failure{"fixture.test", "intent-refused",

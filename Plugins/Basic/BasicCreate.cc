@@ -109,13 +109,15 @@ std::optional<std::string> invalid_lengths(
     return std::nullopt;
 }
 
+bool optional_paint_present(const CreateArguments& values) {
+    return !values.values.empty() &&
+           ir::parse_color(values.values.back()).has_value();
+}
+
 bool has_optional_paint(const TypeSpec& spec, const CreateArguments& values) {
     if (spec.paint.empty()) return false;
-    if (spec.optional == 0) {
-        return !values.values.empty() &&
-               ir::parse_color(values.values.back()).has_value();
-    }
-    return values.values.size() > spec.required;
+    return spec.optional == 0 ? optional_paint_present(values)
+                              : values.values.size() > spec.required;
 }
 
 std::optional<std::string> invalid_fixed_values(
@@ -143,13 +145,20 @@ std::optional<std::vector<Shape::Point>> valid_points(
     return points;
 }
 
+bool last_value_is_paint(const std::vector<std::string>& values) {
+    return !values.empty() && ir::parse_color(values.back()).has_value();
+}
+
+std::optional<std::vector<Shape::Point>> without_last_value(
+    const std::vector<std::string>& values) {
+    return ir::parse_points(joined_values(values, values.size() - 1));
+}
+
 std::optional<std::vector<Shape::Point>> polygon_points(
     const std::vector<std::string>& values) {
     std::optional<std::vector<Shape::Point>> points =
         ir::parse_points(joined_values(values, values.size()));
-    if (!points && !values.empty() && ir::parse_color(values.back())) {
-        points = ir::parse_points(joined_values(values, values.size() - 1));
-    }
+    if (!points && last_value_is_paint(values)) points = without_last_value(values);
     return valid_points(std::move(points));
 }
 

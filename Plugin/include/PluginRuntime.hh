@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -27,6 +28,9 @@ public:
     // Missing directories are normal. Every rejected DLL or registration is recorded in
     // warnings() and leaves the remaining plugins usable.
     void load(const std::filesystem::path& directory);
+    // Configuration loading is one atomic batch: any missing, disabled dependency,
+    // rejected manifest, or failed registration leaves the runtime unchanged.
+    [[nodiscard]] bool load_config(const std::filesystem::path& path);
 
     [[nodiscard]] bool has_command(std::string_view name) const;
     [[nodiscard]] std::string add_builtin(std::string name,
@@ -45,10 +49,14 @@ private:
     };
 
     [[nodiscard]] bool reserved(std::string_view name) const;
+    bool load_module(const std::filesystem::path& path, bool require_manifest);
+    void unload_modules_after(std::size_t count) noexcept;
     bool load_registrations(RegisterFunction register_commands,
                             RegisterDataFunction register_data,
                             RegisterOperationsFunction register_operations,
                             RegisterBriefsFunction register_briefs,
+                            ManifestFunction manifest,
+                            bool require_manifest,
                             const std::filesystem::path& path);
 
     interpreter::Interpreter& interpreter_;

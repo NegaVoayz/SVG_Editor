@@ -43,6 +43,7 @@ add_subdirectory(Ui)
 add_subdirectory(Plugins/Basic)
 add_subdirectory(Plugins/Star)
 add_subdirectory(Plugins/Stats)
+add_subdirectory(Plugins/Directory)
 add_subdirectory(Plugins/Box)
 add_subdirectory(Plugins/Match)
 
