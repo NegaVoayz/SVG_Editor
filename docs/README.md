@@ -138,6 +138,33 @@ The review evidence and commit-level history are recorded in
 size, complexity and documentation gates are described in
 [QualityAssurance.md](QualityAssurance.md#structural-limits).
 
+## Architecture decision records
+
+The decisions that are easiest to misread from the implementation are recorded as ADRs:
+
+- [ADR-0001](adr/0001-attribute-extension-contract.md): one plugin-registered
+  `SetProperty` handler owns its type's attribute mapping and emits typed field actions.
+- [ADR-0002](adr/0002-unknown-type-readback.md): unknown optional `data-kind` values
+  remain raw SVG, while a selected projector failure is terminal.
+- [ADR-0003](adr/0003-dirty-and-decorator-semantics.md): dirty markers come from retained
+  MVCC predecessors, and decorator fragments combine in registration order.
+
+The [ADR index](adr/README.md) records status and scope.
+
+## Generated metrics
+
+The repository includes a Git-ref-based generator for production source inventory and
+complexity deltas:
+
+```sh
+python docs/metrics/generate_metrics.py --base final --target HEAD
+```
+
+It measures `.cc` and `.hh` files from Git archives, excludes tests/build output and
+splits the result into `core`, `assembly` (`Plugin/` plus the CLI composition root) and
+`plugin` (`Plugins/`). The generated [metrics snapshot](metrics/snapshot.md) is committed
+with the generator so figures are reproducible rather than hand-maintained.
+
 ## Requirements
 
 - A C++23 toolchain. That is the language this project is written in;
