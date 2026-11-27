@@ -25,8 +25,8 @@ endif()
 
 # The tree of targets, bottom up:
 #
-#   Cli -> Planner -> Editor -----> Model -> MVCCHive
-#                 \-> FileSystem --> Model
+#   Cli -> Ui -> Interpreter -> Planner -> Editor -----> Model -> MVCCHive
+#                                      \-> FileSystem --> Model
 #
 # MVCCHive is Model's dependency: Model/ is the only directory that fetches it and
 # the only one that uses it. FileSystem owns file syntax and I/O, while Editor owns
@@ -34,13 +34,14 @@ endif()
 add_subdirectory(Model)
 add_subdirectory(Ir)
 add_subdirectory(Protocol)
-add_subdirectory(Operation)
 add_subdirectory(Editor)
 add_subdirectory(FileSystem)
 add_subdirectory(Planner)
 add_subdirectory(Interpreter)
 add_subdirectory(Plugin)
 add_subdirectory(Ui)
+add_subdirectory(Plugins/Basic)
+add_subdirectory(Plugins/Star)
 add_subdirectory(Plugins/Stats)
 add_subdirectory(Plugins/Box)
 add_subdirectory(Plugins/Match)

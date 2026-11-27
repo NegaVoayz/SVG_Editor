@@ -4,8 +4,8 @@ namespace {
 
 Request parse_ungroup(const Words& words) {
     expect(words.size(), 2, "ungroup takes '<gid>'");
-    return svg_editor::operation::Operation{
-        svg_editor::operation::Ungroup{reference_of(words[1])}};
+    return svg_editor::ir::Operation{
+        svg_editor::ir::Ungroup{reference_of(words[1])}};
 }
 
 }  // namespace

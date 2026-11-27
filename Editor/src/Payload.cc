@@ -21,6 +21,14 @@
 
 namespace {
 
+bool has_children(const Transaction& transaction, Id node) {
+    for (const Id child : transaction.children(node)) {
+        static_cast<void>(child);
+        return true;
+    }
+    return false;
+}
+
 // Whether a node already has a coordinate system of its own. A parent-space value written
 // into the params under such a node would be read in that node's local units, which is
 // exactly how a 90-degree rotation turns an x offset into a y offset.
@@ -134,7 +142,7 @@ template<> Outcome Editor::handle<Move>(const Move& intent) {
     const fault::EmptyContainer empty{std::string{named.element}, named.svg_id};
 
     if ((*mode == EditMode::Transform || *mode == EditMode::ContainerTransform) && is_container(*payload) &&
-        edit.children(*node).empty()) {
+        !has_children(edit, *node)) {
         return refused(Kind::Change, empty);
     }
 
@@ -202,7 +210,7 @@ template<> Outcome Editor::handle<ScaleBy>(const ScaleBy& intent) {
     const fault::EmptyContainer empty{std::string{named.element}, named.svg_id};
 
     if ((*mode == EditMode::Transform || *mode == EditMode::ContainerTransform) && is_container(*payload) &&
-        edit.children(*node).empty()) {
+        !has_children(edit, *node)) {
         return refused(Kind::Change, empty);
     }
 

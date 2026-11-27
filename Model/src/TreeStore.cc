@@ -368,6 +368,10 @@ void TreeStore::clear_history() {
 
 bool TreeStore::has_node(Id node) const { return live_node(node).has_value(); }
 
+bool TreeStore::has_previous_version(Id node) const {
+    return view_ && view_->has_previous_version(node);
+}
+
 const Node& TreeStore::record(Id node) const {
     const std::optional<NodeRef> found = live_node(node);
     if (!found) throw std::out_of_range("TreeStore: no live node at this id");
@@ -387,21 +391,19 @@ Id TreeStore::parent(Id node) const {
     return links_of(found->get()).parent;
 }
 
-std::vector<Id> TreeStore::children(Id parent) const {
-    std::vector<Id> result;
+std::generator<Id> TreeStore::children(Id parent) const {
     const std::optional<NodeRef> held = live_node(parent);
-    if (!held) return result;
+    if (!held) co_return;
 
     const std::optional<ChildAttr> attr = child_attr_of(held->get());
-    if (!attr) return result;
+    if (!attr) co_return;
 
     for (Id child = attr->first_child; child != no_id;) {
         const std::optional<NodeRef> node = live_node(child);
         if (!node) throw std::logic_error("TreeStore: a child link names no live node");
-        result.push_back(child);
+        co_yield child;
         child = links_of(node->get()).next;
     }
-    return result;
 }
 
 Id TreeStore::create_root(Edit& edit, Node payload) {

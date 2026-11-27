@@ -30,10 +30,16 @@ struct Exit {};
 // the session and asks the pipeline for nothing.
 struct Comment {};
 
+// Display scale belongs to the text front end. It is neither document data nor an IR
+// operation, so it never enters a transaction.
+struct Zoom {
+    float factor = 1.0F;
+};
+
 // What one line asked for: an instruction for the pipeline, the front end's own help,
 // an exit, a comment, or the reason the line could not be read.
 using Request =
-    std::variant<svg_editor::operation::Operation, Help, Exit, Comment, ParseError>;
+    std::variant<svg_editor::ir::Operation, Zoom, Help, Exit, Comment, ParseError>;
 
 // The instructions this front end understands, for a usage line and for the
 // complaint an unknown word gets.

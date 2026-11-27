@@ -42,4 +42,4 @@ LengthPercentage length_of(const std::string& word);
 Color color_of(const std::string& word);
 std::vector<Shape::Point> points_of(const std::string& word);
 float factor_of(const std::string& word);
-svg_editor::operation::EntityRef reference_of(const std::string& word);
+svg_editor::ir::EntityRef reference_of(const std::string& word);

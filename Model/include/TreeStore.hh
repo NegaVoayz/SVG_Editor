@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <deque>
 #include <functional>
+#include <generator>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -105,6 +106,10 @@ public:
     // Whether a live document node lives at that id.
     bool has_node(Id node) const;
 
+    // Whether the node version visible at the current checkout has an older retained
+    // version. This asks the hive directly and does not copy or compare payloads.
+    bool has_previous_version(Id node) const;
+
     // The node itself, which throws std::out_of_range when no live node is there.
     const Node& record(Id node) const;
 
@@ -112,7 +117,7 @@ public:
     // nothing.
     Id parent(Id node) const;
 
-    std::vector<Id> children(Id parent) const;
+    std::generator<Id> children(Id parent) const;
 
     // --- edits, only inside a transaction ---
 

@@ -4,7 +4,7 @@ namespace {
 
 Request parse_undo(const Words& words) {
     expect(words.size(), 1, "undo takes no operand");
-    return svg_editor::operation::Operation{svg_editor::operation::Undo{}};
+    return svg_editor::ir::Operation{svg_editor::ir::Undo{}};
 }
 
 }  // namespace

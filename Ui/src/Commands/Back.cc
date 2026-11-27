@@ -4,8 +4,8 @@ namespace {
 
 Request parse_back(const Words& words) {
     expect(words.size(), 2, "back takes '<id>'");
-    return svg_editor::operation::Operation{
-        svg_editor::operation::Back{reference_of(words[1])}};
+    return svg_editor::ir::Operation{
+        svg_editor::ir::Back{reference_of(words[1])}};
 }
 
 }  // namespace

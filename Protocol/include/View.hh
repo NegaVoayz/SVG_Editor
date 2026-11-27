@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Event.hh"
+#include "NodeRef.hh"
 #include "SVGNode.hh"
 
 // What a read hands back: the document as data rather than as a sentence. The ui layer is
@@ -69,18 +70,42 @@ struct NodeView {
     Transform transform = {};
 };
 
-// The text front end's current display scale. This is view state, not document state:
-// changing it cannot alter the tree or add a history entry.
-struct ZoomView {
-    float factor;
-};
-
-// A plugin command's read result. The text is already in the form the front end prints;
-// the surrounding Outcome still says whether the command succeeded and what produced it.
-struct PluginText {
+// One direct child without copying its subtree. Character data is included because it
+// is a real child of its text element, even though the user-facing tree omits that row.
+struct ChildView {
+    Id node;
+    NodeShape shape;
     std::string text;
+    Transform transform = {};
+};
+struct ChildrenView {
+    Id parent;
+    std::vector<ChildView> children;
+};
+// A point query about one stored node. The reference is the one that was resolved, so
+// a caller can correlate the answer without depending on the hive's virtual id.
+struct ChangeView {
+    NodeRef node;
+    bool changed;
 };
 
-// One of the two reads, or nothing: an outcome that is a change or a failure carries its
+enum class DirectoryEntryKind {
+    Directory,
+    File,
+    Other,
+};
+
+struct DirectoryEntryView {
+    std::string name;
+    DirectoryEntryKind kind = DirectoryEntryKind::Other;
+};
+
+struct DirectoryView {
+    std::string path;
+    std::vector<DirectoryEntryView> entries;
+};
+
+// One backend read, or nothing: an outcome that is a change or a failure carries its
 // sentence instead of a view.
-using View = std::variant<std::monostate, TreeView, NodeView, HistoryView, ZoomView, PluginText>;
+using View = std::variant<std::monostate, TreeView, ChildrenView, NodeView, HistoryView,
+                          ChangeView, DirectoryView>;

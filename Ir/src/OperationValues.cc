@@ -5,24 +5,43 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <vector>
 
-namespace svg_editor::operation {
+namespace svg_editor::ir {
 
 namespace {
 
+struct StringHash {
+    using is_transparent = void;
+
+    [[nodiscard]] std::size_t operator()(std::string_view value) const noexcept {
+        return std::hash<std::string_view>{}(value);
+    }
+};
+
+template<typename T>
+using StringMap =
+    std::unordered_map<std::string_view, T, StringHash, std::equal_to<>>;
+
 std::optional<Length::Unit> unit_of(std::string_view text) {
-    if (text.empty()) return Length::Unit::UserUnit;
-    if (text == "em") return Length::Unit::Em;
-    if (text == "ex") return Length::Unit::Ex;
-    if (text == "px") return Length::Unit::Px;
-    if (text == "pt") return Length::Unit::Pt;
-    if (text == "mm") return Length::Unit::Mm;
-    if (text == "cm") return Length::Unit::Cm;
-    if (text == "in") return Length::Unit::In;
-    return std::nullopt;
+    static const StringMap<Length::Unit> units{
+        {"", Length::Unit::UserUnit},
+        {"em", Length::Unit::Em},
+        {"ex", Length::Unit::Ex},
+        {"px", Length::Unit::Px},
+        {"pt", Length::Unit::Pt},
+        {"mm", Length::Unit::Mm},
+        {"cm", Length::Unit::Cm},
+        {"in", Length::Unit::In},
+    };
+    const auto unit = units.find(text);
+    return unit == units.end() ? std::nullopt
+                               : std::optional<Length::Unit>{unit->second};
 }
 
 std::optional<float> finite_float(double value) {
@@ -93,58 +112,81 @@ std::optional<Color> rgb_function(std::string_view text) {
     return Color{Color::FuncRGB{channel[0], channel[1], channel[2]}};
 }
 
+using TransformWords = std::vector<std::string_view>;
+using TransformParser = std::optional<Transform> (*)(const TransformWords&);
+
+std::optional<Transform> translate_step(const TransformWords& words) {
+    if (words.size() != 1 && words.size() != 2) return std::nullopt;
+    const std::optional<LengthPercentage> x = parse_length(words[0]);
+    if (!x) return std::nullopt;
+    if (words.size() == 1) return translated(*x, Length{0.0F, Length::Unit::UserUnit});
+    const std::optional<LengthPercentage> y = parse_length(words[1]);
+    if (!y) return std::nullopt;
+    return translated(*x, *y);
+}
+
+std::optional<Transform> scale_step(const TransformWords& words) {
+    if (words.size() != 1 && words.size() != 2) return std::nullopt;
+    const std::optional<float> x = number_of(words[0]);
+    if (!x) return std::nullopt;
+    const std::optional<float> y = words.size() == 1 ? x : number_of(words[1]);
+    if (!y) return std::nullopt;
+    return scaled(*x, *y);
+}
+
+std::optional<Transform> rotate_step(const TransformWords& words) {
+    if (words.size() != 1 && words.size() != 3) return std::nullopt;
+    const std::optional<float> degrees = number_of(words[0]);
+    if (!degrees) return std::nullopt;
+    if (words.size() == 1) return rotated(*degrees);
+    const std::optional<LengthPercentage> x = parse_length(words[1]);
+    const std::optional<LengthPercentage> y = parse_length(words[2]);
+    if (!x || !y) return std::nullopt;
+    return rotation_about(*degrees, *x, *y);
+}
+
+std::optional<Transform> skew_x_step(const TransformWords& words) {
+    if (words.size() != 1) return std::nullopt;
+    const std::optional<float> degrees = number_of(words[0]);
+    if (!degrees) return std::nullopt;
+    return skewed_x(*degrees);
+}
+
+std::optional<Transform> skew_y_step(const TransformWords& words) {
+    if (words.size() != 1) return std::nullopt;
+    const std::optional<float> degrees = number_of(words[0]);
+    if (!degrees) return std::nullopt;
+    return skewed_y(*degrees);
+}
+
+std::optional<Transform> matrix_step(const TransformWords& words) {
+    if (words.size() != 6) return std::nullopt;
+    float value[6] = {};
+    for (std::size_t at = 0; at < 6; ++at) {
+        const std::optional<float> number = number_of(words[at]);
+        if (!number) return std::nullopt;
+        value[at] = *number;
+    }
+    return matrix_transform(value[0], value[1], value[2], value[3], value[4], value[5]);
+}
+
+const StringMap<TransformParser>& transform_steps() {
+    static const StringMap<TransformParser> values{
+        {"translate", &translate_step},
+        {"scale", &scale_step},
+        {"rotate", &rotate_step},
+        {"skewX", &skew_x_step},
+        {"skewY", &skew_y_step},
+        {"matrix", &matrix_step},
+    };
+    return values;
+}
+
 std::optional<Transform> transform_step(std::string_view name,
                                         const std::vector<std::string_view>& words) {
-    if (name == "translate" && (words.size() == 1 || words.size() == 2)) {
-        const std::optional<LengthPercentage> x = parse_length(words[0]);
-        if (!x) return std::nullopt;
-        if (words.size() == 1) return translated(*x, Length{0.0F, Length::Unit::UserUnit});
-        const std::optional<LengthPercentage> y = parse_length(words[1]);
-        if (!y) return std::nullopt;
-        return translated(*x, *y);
-    }
-
-    if (name == "scale" && (words.size() == 1 || words.size() == 2)) {
-        const std::optional<float> x = number_of(words[0]);
-        if (!x) return std::nullopt;
-        const std::optional<float> y = words.size() == 1 ? x : number_of(words[1]);
-        if (!y) return std::nullopt;
-        return scaled(*x, *y);
-    }
-
-    if (name == "rotate" && (words.size() == 1 || words.size() == 3)) {
-        const std::optional<float> degrees = number_of(words[0]);
-        if (!degrees) return std::nullopt;
-        if (words.size() == 1) return rotated(*degrees);
-        const std::optional<LengthPercentage> x = parse_length(words[1]);
-        const std::optional<LengthPercentage> y = parse_length(words[2]);
-        if (!x || !y) return std::nullopt;
-        return rotation_about(*degrees, *x, *y);
-    }
-
-    if (name == "skewX" && words.size() == 1) {
-        const std::optional<float> degrees = number_of(words[0]);
-        if (!degrees) return std::nullopt;
-        return skewed_x(*degrees);
-    }
-
-    if (name == "skewY" && words.size() == 1) {
-        const std::optional<float> degrees = number_of(words[0]);
-        if (!degrees) return std::nullopt;
-        return skewed_y(*degrees);
-    }
-
-    if (name == "matrix" && words.size() == 6) {
-        float value[6] = {};
-        for (std::size_t at = 0; at < 6; ++at) {
-            const std::optional<float> number = number_of(words[at]);
-            if (!number) return std::nullopt;
-            value[at] = *number;
-        }
-        return matrix_transform(value[0], value[1], value[2], value[3], value[4], value[5]);
-    }
-
-    return std::nullopt;
+    const auto parser = transform_steps().find(name);
+    return parser == transform_steps().end() ? std::nullopt
+                                             : parser->second(words);
 }
 
 }  // namespace
@@ -281,10 +323,14 @@ std::optional<Container::ViewBox> parse_view_box(std::string_view text) {
 
 std::optional<Text::Anchor> parse_text_anchor(std::string_view text) {
     const std::string lowered = lowercase(text);
-    if (lowered == "start") return Text::Anchor::Start;
-    if (lowered == "middle") return Text::Anchor::Middle;
-    if (lowered == "end") return Text::Anchor::End;
-    return std::nullopt;
+    static const StringMap<Text::Anchor> anchors{
+        {"start", Text::Anchor::Start},
+        {"middle", Text::Anchor::Middle},
+        {"end", Text::Anchor::End},
+    };
+    const auto anchor = anchors.find(lowered);
+    return anchor == anchors.end() ? std::nullopt
+                                   : std::optional<Text::Anchor>{anchor->second};
 }
 
 std::optional<std::vector<Shape::Point>> parse_points(std::string_view text) {
@@ -315,4 +361,4 @@ std::optional<std::vector<Shape::Point>> parse_points(std::string_view text) {
     return points;
 }
 
-}  // namespace svg_editor::operation
+}  // namespace svg_editor::ir

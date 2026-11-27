@@ -13,10 +13,15 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <ranges>
 
 namespace {
 
 int failures = 0;
+
+std::vector<Id> child_ids(const Document& document, Id parent) {
+    return document.children(parent) | std::ranges::to<std::vector<Id>>();
+}
 
 void check(bool condition, const char* expression, int line) {
     if (condition) return;
@@ -164,7 +169,7 @@ int main() {
     Document document;
     CHECK(!document.has_document());
     CHECK(document.root() == no_id);
-    CHECK(document.children(no_id).empty());
+    CHECK(child_ids(document, no_id).empty());
     CHECK(document.depth() == 0);
     CHECK(!document.can_undo());
     CHECK(throws([&] { auto edit = document.transaction(); }));
@@ -181,7 +186,8 @@ int main() {
     CHECK(std::holds_alternative<SVGNode>(*root_payload));
     CHECK(document.has_node(root));
     CHECK(!document.has_node(no_id));
-    CHECK(document.children(root).empty());
+    CHECK(!document.has_previous_version(root));
+    CHECK(child_ids(document, root).empty());
     CHECK(!document.can_undo());
     CHECK(document.element_count() == 0);
 
@@ -219,8 +225,13 @@ int main() {
         second = edit.append_child(root, group("second"));
         edit.commit();
     }
-    CHECK(document.children(root) == std::vector<Id>({first, second}));
+    CHECK(child_ids(document, root) == std::vector<Id>({first, second}));
     CHECK(document.find("second") == second);
+    // New rows start at the retained baseline. The root's child-list row changed, so
+    // the storage-level predicate reports that row separately.
+    CHECK(!document.has_previous_version(first));
+    CHECK(!document.has_previous_version(second));
+    CHECK(document.has_previous_version(root));
     CHECK(document.element_count() == 2);
     CHECK(document.depth() == 1);
     CHECK(document.position() == 1);
@@ -236,17 +247,21 @@ int main() {
     CHECK(document.find("renamed").has_value());
     CHECK(document.element_count() == 3);
     CHECK(document.depth() == 2);
+    CHECK(document.has_previous_version(first));
 
     // undo takes the whole block back, redo brings it forward
     const std::optional<Id> inner = document.find("renamed");
     CHECK(inner.has_value());
+    CHECK(inner && !document.has_previous_version(*inner));
     const TouchedNodes undone = document.undo();
-    CHECK(document.children(first).empty());
+    CHECK(child_ids(document, first).empty());
+    CHECK(!document.has_previous_version(first));
     CHECK(document.can_redo());
     CHECK(kind_of(undone, first) == TouchedKind::Update);
     if (inner) CHECK(kind_of(undone, *inner) == TouchedKind::Remove);
     const TouchedNodes redone = document.redo();
-    CHECK(document.children(first).size() == 1);
+    CHECK(child_ids(document, first).size() == 1);
+    CHECK(document.has_previous_version(first));
     CHECK(kind_of(redone, first) == TouchedKind::Update);
     if (inner) CHECK(kind_of(redone, *inner) == TouchedKind::Insert);
 
@@ -259,10 +274,10 @@ int main() {
     }
     document.undo();
     CHECK(document.find("second") == second);
-    CHECK(document.children(root).size() == 2);
+    CHECK(child_ids(document, root).size() == 2);
     document.redo();
     CHECK(document.find("second-renamed") == second);
-    CHECK(document.children(root).size() == 2);
+    CHECK(child_ids(document, root).size() == 2);
 
     // an update is a new node version: the hive never rewrites a payload in place
     CHECK(document.node(second).has_value());
@@ -275,12 +290,12 @@ int main() {
     }
     CHECK(!document.node(first).has_value());
     CHECK(!document.has_node(first));
-    CHECK(document.children(root) == std::vector<Id>({second}));
+    CHECK(child_ids(document, root) == std::vector<Id>({second}));
     CHECK(document.find("renamed") == std::nullopt);
     const TouchedNodes erase_undone = document.undo();
     CHECK(document.node(first).has_value());
     CHECK(document.has_node(first));
-    CHECK(document.children(root).size() == 2);
+    CHECK(child_ids(document, root).size() == 2);
     CHECK(document.find("renamed").has_value());
     CHECK(kind_of(erase_undone, first) == TouchedKind::Insert);
     CHECK(kind_of(erase_undone, root) == TouchedKind::Update);  // the parent's first-child link changed too
@@ -288,7 +303,7 @@ int main() {
     // back at the head: the erase of `first` is applied, so the subtree is gone
     document.redo();
     CHECK(!document.can_redo());
-    CHECK(document.children(root) == std::vector<Id>({second}));
+    CHECK(child_ids(document, root) == std::vector<Id>({second}));
 
     // an edit that is never committed rolls back when the transaction dies
     const std::size_t depth = document.depth();
@@ -299,7 +314,7 @@ int main() {
     CHECK(document.find("never") == std::nullopt);
     CHECK(document.depth() == depth);
     CHECK(!document.can_redo());
-    CHECK(document.children(root).size() == 1);
+    CHECK(child_ids(document, root).size() == 1);
 
     // the root is not erasable, and the failure leaves the tree as it was
     {
@@ -312,7 +327,7 @@ int main() {
         }
         CHECK(threw);
     }
-    CHECK(document.children(root) == std::vector<Id>({second}));
+    CHECK(child_ids(document, root) == std::vector<Id>({second}));
 
     // the failed transaction closed itself, so the next edit starts clean
     {
@@ -322,12 +337,12 @@ int main() {
         CHECK(added != no_id);
     }
     CHECK(document.find("after-failure").has_value());
-    CHECK(document.children(root).size() == 2);
+    CHECK(child_ids(document, root).size() == 2);
 
     // walking back two blocks brings the erased subtree and its rename with it
     document.undo();
     document.undo();
-    CHECK(document.children(root) == std::vector<Id>({first, second}));
+    CHECK(child_ids(document, root) == std::vector<Id>({first, second}));
     CHECK(document.find("first") == first);
     CHECK(document.find("renamed").has_value());
 
@@ -336,7 +351,7 @@ int main() {
     // snapshot that still shows that node is selected again.
     document.redo();
     document.redo();
-    const std::vector<Id> children = document.children(root);
+    const std::vector<Id> children = child_ids(document, root);
     CHECK(children.size() == 2);
     CHECK(children[0] == second);
     CHECK(children[1] != first);
@@ -364,7 +379,7 @@ int main() {
     CHECK(document.position() + 1 == document.depth());
 
     // --- moving a node, and what the tree refuses ---
-    const std::size_t before = document.children(root).size();
+    const std::size_t before = child_ids(document, root).size();
     Id holder = no_id;
     Id leaf = no_id;
     Id shape = no_id;
@@ -375,10 +390,10 @@ int main() {
         shape = edit.append_child(root, rect("box"));
         edit.commit();
     }
-    CHECK(document.children(root).size() == before + 3);
-    CHECK(document.children(root)[before] == holder);
-    CHECK(document.children(root)[before + 1] == leaf);
-    CHECK(document.children(root)[before + 2] == shape);
+    CHECK(child_ids(document, root).size() == before + 3);
+    CHECK(child_ids(document, root)[before] == holder);
+    CHECK(child_ids(document, root)[before + 1] == leaf);
+    CHECK(child_ids(document, root)[before + 2] == shape);
 
     // An update replaces the payload and leaves the node's place in the tree alone,
     // which is what makes a translation one handle wide.
@@ -389,14 +404,14 @@ int main() {
     }
     CHECK(document.find("leaf") == std::nullopt);
     CHECK(document.find("leaf-renamed") == leaf);
-    CHECK(document.children(holder).empty());
+    CHECK(child_ids(document, holder).empty());
 
     {
         Transaction edit = document.transaction();
         edit.attach_last(holder, leaf);
         edit.commit();
     }
-    CHECK(document.children(holder) == std::vector<Id>({leaf}));
+    CHECK(child_ids(document, holder) == std::vector<Id>({leaf}));
     CHECK(document.find("leaf-renamed") == leaf);
 
     // An update replaces what a node holds, not what it is: a payload that cannot hold
@@ -407,12 +422,12 @@ int main() {
         CHECK(throws([&] { edit.update(holder, rect("holder-becoming-a-rect")); }));
     }
     CHECK(document.find("shape-becoming-a-group") == std::nullopt);
-    CHECK(document.children(shape).empty());
+    CHECK(child_ids(document, shape).empty());
 
     document.undo();
-    CHECK(document.children(holder).empty());
+    CHECK(child_ids(document, holder).empty());
     document.redo();
-    CHECK(document.children(holder) == std::vector<Id>({leaf}));
+    CHECK(child_ids(document, holder) == std::vector<Id>({leaf}));
 
     // A node cannot be moved inside itself, the root cannot be moved at all, a
     // shape cannot take children, and the root cannot be erased: in every case the
@@ -426,10 +441,10 @@ int main() {
         CHECK(throws([&] { edit.append_child(shape, group("inside-a-rect")); }));
         CHECK(throws([&] { edit.erase(root); }));
     }
-    CHECK(document.children(holder) == std::vector<Id>({leaf}));
+    CHECK(child_ids(document, holder) == std::vector<Id>({leaf}));
     CHECK(document.find("inside-a-rect") == std::nullopt);
     // the shape is still under the root, and the leaf still under the holder
-    CHECK(document.children(root).size() == before + 2);
+    CHECK(child_ids(document, root).size() == before + 2);
 
     // --- placing a child before a sibling ---
 
@@ -438,27 +453,27 @@ int main() {
     Id frontmost = no_id;
     {
         Transaction edit = document.transaction();
-        frontmost = edit.insert_at(root, document.children(root)[0], group("frontmost"));
+        frontmost = edit.insert_at(root, child_ids(document, root)[0], group("frontmost"));
         edit.commit();
     }
-    CHECK(document.children(root)[0] == frontmost);
+    CHECK(child_ids(document, root)[0] == frontmost);
     CHECK(document.find("frontmost") == frontmost);
     document.undo();
     CHECK(document.find("frontmost") == std::nullopt);
-    CHECK(document.children(root)[0] != frontmost);
+    CHECK(child_ids(document, root)[0] != frontmost);
     document.redo();
-    CHECK(document.children(root)[0] == frontmost);
+    CHECK(child_ids(document, root)[0] == frontmost);
 
     // A node moved in front of one of its own siblings keeps its handle and its
     // subtree, and it lands where it was asked to.
-    const std::vector<Id> order = document.children(root);
+    const std::vector<Id> order = child_ids(document, root);
     const Id last_child = order.back();
     {
         Transaction edit = document.transaction();
         edit.attach_at(root, order[0], last_child);
         edit.commit();
     }
-    const std::vector<Id> reordered = document.children(root);
+    const std::vector<Id> reordered = child_ids(document, root);
     CHECK(reordered.front() == last_child);
     CHECK(reordered.size() == order.size());
     {
@@ -468,9 +483,9 @@ int main() {
         CHECK(reordered == expected);
     }
     document.undo();
-    CHECK(document.children(root) == order);
+    CHECK(child_ids(document, root) == order);
     document.redo();
-    CHECK(document.children(root) == reordered);
+    CHECK(child_ids(document, root) == reordered);
 
     // an anchor that is not a child of the parent, and a node asked to sit in front
     // of itself, are both refused
@@ -480,9 +495,9 @@ int main() {
         CHECK(throws([&] { edit.insert_at(holder, root, group("misplaced")); }));
         CHECK(throws([&] { edit.attach_at(root, leaf, leaf); }));
     }
-    CHECK(document.children(root) == reordered);
+    CHECK(child_ids(document, root) == reordered);
     CHECK(document.find("misplaced") == std::nullopt);
-    CHECK(document.children(holder) == std::vector<Id>({leaf}));
+    CHECK(child_ids(document, holder) == std::vector<Id>({leaf}));
 
     // --- the context: the canvas, the reset, and the checkpoint ---
 
@@ -514,7 +529,7 @@ int main() {
     // whichever sides it was given, the virtual ids from the start again, and
     // nothing to undo back into.
     document.reset(Length{1024.0F, Length::Unit::Px}, Unset{});
-    CHECK(document.children(document.root()).empty());
+    CHECK(child_ids(document, document.root()).empty());
     CHECK(document.find("after-failure") == std::nullopt);
     CHECK(document.commit_id() != 0);
     CHECK(document.depth() == 0);
@@ -558,6 +573,8 @@ int main() {
     const CommitId before_clear = document.commit_id();
     document.clear_history();
     CHECK(document.commit_id() == before_clear);
+    CHECK(!document.has_previous_version(document.root()));
+    CHECK(!document.has_previous_version(kept));
     CHECK(!document.commit_at(0));  // the baseline has no editable history
     CHECK(document.depth() == 0);
     CHECK(document.position() == 0);

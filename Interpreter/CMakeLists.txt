@@ -6,7 +6,6 @@ target_compile_features(InterpreterApi INTERFACE cxx_std_23)
 target_link_libraries(InterpreterApi
     INTERFACE
         SvgEditor::Ir
-        SvgEditor::Operation
         SvgEditor::Protocol
         SvgEditor::Warnings)
 

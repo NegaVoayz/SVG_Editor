@@ -1,105 +1,128 @@
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
-#include <optional>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "InterpreterApi.hh"
-#include "Ir.hh"
-#include "Operation.hh"
 
 // The public boundary between the editor and a command DLL. Plugins are built with the
 // host's C++23 toolchain; the ABI version makes a stale protocol header fail before the
 // host calls into a layout it does not understand.
 namespace svg_editor::plugin {
 
-inline constexpr std::uint32_t abi_version = 5;
-inline constexpr std::string_view abi_version_symbol = "svg_editor_plugin_abi_version";
-inline constexpr std::string_view register_symbol = "svg_editor_register_commands";
-inline constexpr std::string_view register_data_symbol = "svg_editor_register_data";
+inline constexpr std::uint32_t abi_version = 11;
+inline constexpr std::string_view abi_version_symbol =
+    "svg_editor_plugin_abi_version";
+inline constexpr std::string_view register_symbol =
+    "svg_editor_register_commands";
+inline constexpr std::string_view register_data_symbol =
+    "svg_editor_register_data";
 inline constexpr std::string_view register_operations_symbol =
     "svg_editor_register_operations";
+inline constexpr std::string_view register_briefs_symbol =
+    "svg_editor_register_briefs";
+
+using ParsedCommandView = interpreter::ParsedCommandView;
+using CommandOutput = interpreter::CommandOutput;
+using CommandResult = interpreter::CommandResult;
+using UserCommandHandler = interpreter::UserCommandHandler;
 
 enum class EffectHint {
     Reads,
     MayChange,
 };
 
-// The command name remains the first word. This is deliberately a view: plugins can read
-// every token without taking ownership of the parser's storage.
-struct ParsedCommandView {
-    std::span<const std::string> words;
-
-    [[nodiscard]] std::string_view name() const {
-        return words.empty() ? std::string_view{} : std::string_view{words.front()};
-    }
-
-    [[nodiscard]] std::span<const std::string> arguments() const {
-        return words.empty() ? std::span<const std::string>{} : words.subspan(1);
-    }
-};
-
-// The host owns this object and destroys it only after the plugin call returns. Commands
-// read projected frontend entities and submit frontend operations; no backend handle,
-// Intent or storage payload crosses this interface.
-class PluginSession {
-public:
-    virtual ~PluginSession() = default;
-
-    [[nodiscard]] virtual bool has_document() const = 0;
-    [[nodiscard]] virtual ir::TreeView tree() = 0;
-    [[nodiscard]] virtual std::optional<ir::Entity> entity(std::string_view id) = 0;
-    [[nodiscard]] virtual std::optional<ir::Entity> parent(std::string_view id) = 0;
-    [[nodiscard]] virtual ir::Result submit(
-        const operation::Operation& operation) = 0;
-};
-
-using CommandFunction = ir::Result (*)(ParsedCommandView command, PluginSession& session);
-
 struct CommandRegistration {
     std::string name;
     std::string help;
     EffectHint effect = EffectHint::Reads;
-    CommandFunction execute = nullptr;
+    UserCommandHandler execute;
+    bool builtin = false;
 };
 
-// Registration is first-wins within one set. The host stages one set per DLL and merges
-// only after its register function returns successfully, so even a throwing plugin cannot
-// leave half a registry behind.
+struct RegistrationStringHash {
+    using is_transparent = void;
+
+    [[nodiscard]] std::size_t operator()(std::string_view value) const noexcept {
+        return std::hash<std::string_view>{}(value);
+    }
+};
+
 class CommandSet {
 public:
-    [[nodiscard]] bool add(std::string name, std::string help, EffectHint effect, CommandFunction execute) {
-        if (execute == nullptr) {
+    [[nodiscard]] bool add(std::string name, std::string help,
+                           UserCommandHandler execute,
+                           bool builtin = false) {
+        if (std::visit([](const auto& callback) { return callback == nullptr; },
+                       execute)) {
             warnings_.push_back("command registration has no handler");
             return false;
         }
-        if (name.empty() || name.find_first_of(" \t\r\n") != std::string::npos) {
+        if (!valid_phrase(name)) {
             warnings_.push_back("invalid command name: " + name);
             return false;
         }
         if (find(name) != nullptr) {
-            warnings_.push_back("duplicate plugin command: " + name);
+            warnings_.push_back("duplicate command: " + name);
             return false;
         }
-        commands_.push_back(CommandRegistration{std::move(name), std::move(help), effect, execute});
+        const EffectHint effect =
+            std::holds_alternative<interpreter::UserReadFn>(execute)
+                ? EffectHint::Reads
+                : EffectHint::MayChange;
+        command_indices_.emplace(name, commands_.size());
+        commands_.push_back(CommandRegistration{std::move(name), std::move(help),
+                                                effect, std::move(execute),
+                                                builtin});
         return true;
     }
 
     [[nodiscard]] const CommandRegistration* find(std::string_view name) const {
-        for (const CommandRegistration& command : commands_) {
-            if (command.name == name) return &command;
+        const auto found = command_indices_.find(name);
+        return found == command_indices_.end() ? nullptr : &commands_[found->second];
+    }
+
+    [[nodiscard]] const CommandRegistration* find(
+        std::span<const std::string> words) const {
+        for (std::size_t count = words.size(); count != 0; --count) {
+            std::string phrase;
+            for (std::size_t index = 0; index < count; ++index) {
+                if (index != 0) phrase.push_back(' ');
+                phrase += words[index];
+            }
+            if (const CommandRegistration* command = find(phrase)) return command;
         }
         return nullptr;
     }
 
-    [[nodiscard]] std::span<const CommandRegistration> commands() const { return commands_; }
-    [[nodiscard]] const std::vector<std::string>& warnings() const { return warnings_; }
+    [[nodiscard]] std::span<const CommandRegistration> commands() const {
+        return commands_;
+    }
+    [[nodiscard]] const std::vector<std::string>& warnings() const {
+        return warnings_;
+    }
 
 private:
+    static bool valid_phrase(std::string_view phrase) {
+        return !phrase.empty() && phrase.front() != ' ' &&
+               phrase.back() != ' ' &&
+               phrase.find("  ") == std::string_view::npos &&
+               phrase.find_first_of("\t\r\n") == std::string_view::npos;
+    }
+
     std::vector<CommandRegistration> commands_;
+    std::unordered_map<std::string, std::size_t, RegistrationStringHash,
+                       std::equal_to<>>
+        command_indices_;
     std::vector<std::string> warnings_;
 };
 
@@ -107,6 +130,7 @@ using AbiVersionFunction = std::uint32_t (*)();
 using RegisterFunction = void (*)(CommandSet&);
 using RegisterDataFunction = void (*)(interpreter::DataPluginSet&);
 using RegisterOperationsFunction = void (*)(interpreter::OperationPluginSet&);
+using RegisterBriefsFunction = void (*)(interpreter::BriefPluginSet&);
 
 }  // namespace svg_editor::plugin
 

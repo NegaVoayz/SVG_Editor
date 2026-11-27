@@ -4,7 +4,7 @@ namespace {
 
 Request parse_addto(const Words& words) {
     expect(words.size(), 3, "addto takes '<gid> <id>'");
-    return svg_editor::operation::Operation{svg_editor::operation::AddTo{
+    return svg_editor::ir::Operation{svg_editor::ir::AddTo{
         reference_of(words[1]), reference_of(words[2])}};
 }
 

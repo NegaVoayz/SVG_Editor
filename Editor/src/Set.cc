@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -594,6 +595,65 @@ Outcome apply(Transaction& document, Id node, const SetPoints& intent) {
     });
 }
 
+template<typename Attribute, typename T>
+Outcome apply_typed(Transaction& document, Id node, const FieldValue& value) {
+    const auto* typed = std::get_if<T>(&value);
+    if (typed == nullptr) {
+        return refused(Kind::Change, fault::UnknownAttribute{std::string{Attribute::name}});
+    }
+    return apply(document, node, Attribute{NodeRef{HandleRef{node}}, *typed});
+}
+
+Outcome apply_opacity(Transaction& document, Id node, const FieldValue& value) {
+    const auto* number = std::get_if<double>(&value);
+    if (number == nullptr) {
+        return refused(Kind::Change, fault::UnknownAttribute{std::string{SetOpacity::name}});
+    }
+    return apply(document, node, SetOpacity{NodeRef{HandleRef{node}},
+                                            static_cast<float>(*number)});
+}
+
+using FieldSetter = Outcome (*)(Transaction&, Id, const FieldValue&);
+
+const std::unordered_map<std::string_view, FieldSetter>& field_setters() {
+    static const std::unordered_map<std::string_view, FieldSetter> setters{
+        {"x", &apply_typed<SetX, LengthPercentage>},
+        {"y", &apply_typed<SetY, LengthPercentage>},
+        {"w", &apply_typed<SetW, LengthPercentage>},
+        {"h", &apply_typed<SetH, LengthPercentage>},
+        {"cx", &apply_typed<SetCx, LengthPercentage>},
+        {"cy", &apply_typed<SetCy, LengthPercentage>},
+        {"r", &apply_typed<SetR, LengthPercentage>},
+        {"rx", &apply_typed<SetRx, LengthPercentage>},
+        {"ry", &apply_typed<SetRy, LengthPercentage>},
+        {"x1", &apply_typed<SetX1, LengthPercentage>},
+        {"y1", &apply_typed<SetY1, LengthPercentage>},
+        {"x2", &apply_typed<SetX2, LengthPercentage>},
+        {"y2", &apply_typed<SetY2, LengthPercentage>},
+        {"dx", &apply_typed<SetDx, LengthPercentage>},
+        {"dy", &apply_typed<SetDy, LengthPercentage>},
+        {"stroke-width", &apply_typed<SetStrokeWidth, LengthPercentage>},
+        {"width", &apply_typed<SetWidth, LengthPercentage>},
+        {"height", &apply_typed<SetHeight, LengthPercentage>},
+        {"startOffset", &apply_typed<SetStartOffset, LengthPercentage>},
+        {"font-size", &apply_typed<SetFontSize, LengthPercentage>},
+        {"xmlns", &apply_typed<SetXmlns, std::string>},
+        {"viewBox", &apply_typed<SetViewBox, Container::ViewBox>},
+        {"text-anchor", &apply_typed<SetTextAnchor, Text::Anchor>},
+        {"class", &apply_typed<SetClass, std::string>},
+        {"fill", &apply_typed<SetFill, Paint>},
+        {"stroke", &apply_typed<SetStroke, Paint>},
+        {"opacity", &apply_opacity},
+        {"transform", &apply_typed<SetTransform, Transform>},
+        {"href", &apply_typed<SetHref, std::string>},
+        {"text", &apply_typed<SetText, std::string>},
+        {"content", &apply_typed<SetContent, std::string>},
+        {"label", &apply_typed<SetContent, std::string>},
+        {"points", &apply_typed<SetPoints, std::vector<Shape::Point>>},
+    };
+    return setters;
+}
+
 }  // namespace
 
 template<> Outcome Editor::handle<Set>(const Set& intent) {
@@ -636,4 +696,24 @@ template<> Outcome Editor::handle<SetModelKind>(const SetModelKind& intent) {
     document.update(*node, std::move(*payload));
     return happened(Kind::Change,
                     event::AttributeSet{node_name, std::string{SetModelKind::name}, intent.value});
+}
+
+template<> Outcome Editor::handle<SetField>(const SetField& intent) {
+    const std::expected<Id, Refusal> node = resolve(intent.node);
+    if (!node) return refused(Kind::Change, node.error());
+
+    if (intent.name == SetModelKind::name) {
+        const auto* value = std::get_if<std::string>(&intent.value);
+        if (value == nullptr) {
+            return refused(Kind::Change,
+                           fault::UnknownAttribute{std::string{SetModelKind::name}});
+        }
+        return handle(SetModelKind{NodeRef{HandleRef{*node}}, *value});
+    }
+
+    const auto setter = field_setters().find(intent.name);
+    if (setter == field_setters().end()) {
+        return refused(Kind::Change, fault::UnknownAttribute{intent.name});
+    }
+    return setter->second(transaction(), *node, intent.value);
 }

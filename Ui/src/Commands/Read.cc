@@ -4,8 +4,8 @@ namespace {
 
 Request parse_read(const Words& words) {
     expect(words.size(), 2, "read takes '<file.svg>'");
-    return svg_editor::operation::Operation{
-        svg_editor::operation::Read{words[1]}};
+    return svg_editor::ir::Operation{
+        svg_editor::ir::Read{words[1]}};
 }
 
 }  // namespace

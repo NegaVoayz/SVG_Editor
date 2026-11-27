@@ -99,8 +99,6 @@ struct CannotUngroupTopLevelContainer {
 
 struct ScaleFactorNotPositive {};
 
-struct ZoomFactorNotPositive {};
-
 // A selector that cannot apply to the node the Editor resolved.
 struct TransformHasNoScope {};
 
@@ -145,6 +143,10 @@ struct CannotWriteFile {
     std::string path;
 };
 
+struct CannotReadDirectory {
+    std::string path;
+};
+
 struct InvalidSvg {
     SvgDiagnostic diagnostic;
 };
@@ -184,14 +186,14 @@ using Refusal = std::variant<fault::NoDocument, fault::MissingShape, fault::Miss
                              fault::CannotGroupIntoOwnDescendant, fault::CannotAddToOwnDescendant,
                              fault::CannotGroupTopLevelContainer,
                              fault::CannotUngroupTopLevelContainer, fault::ScaleFactorNotPositive,
-                             fault::ZoomFactorNotPositive,
                              fault::TransformHasNoScope,
                              fault::EmptyContainer, fault::NoDirectParams,
                              fault::RootCannotBeErased, fault::RootHasNoSiblings, fault::EmptyGroup,
                              fault::NothingToUndo, fault::UndoAfterIo, fault::NothingToRedo, fault::UnknownCommit,
                              fault::NoRootElement,
                              fault::RootIsNotContainer, fault::RootIsNotSvg, fault::MissingSourcePath,
-                             fault::CannotReadFile, fault::CannotWriteFile, fault::InvalidSvg,
+                             fault::CannotReadFile, fault::CannotWriteFile,
+                             fault::CannotReadDirectory, fault::InvalidSvg,
                              fault::IncompatibleLengths,
                              fault::TextCannotMove, fault::TextCannotScale, fault::InternalError,
                              fault::PluginError>;

@@ -29,11 +29,13 @@ public:
     void load(const std::filesystem::path& directory);
 
     [[nodiscard]] bool has_command(std::string_view name) const;
+    [[nodiscard]] std::string add_builtin(std::string name,
+                                          interpreter::UserCommandHandler handler);
     [[nodiscard]] const CommandSet& commands() const { return commands_; }
     [[nodiscard]] const std::vector<std::string>& warnings() const { return warnings_; }
     [[nodiscard]] std::string help() const;
 
-    ir::Result invoke(ParsedCommandView command);
+    CommandResult invoke(ParsedCommandView command);
 
     [[nodiscard]] static std::filesystem::path executable_plugins_directory();
 
@@ -43,7 +45,6 @@ private:
     };
 
     [[nodiscard]] bool reserved(std::string_view name) const;
-    void merge(CommandSet& staged, const std::filesystem::path& path);
 
     interpreter::Interpreter& interpreter_;
     std::vector<std::string> reserved_names_;

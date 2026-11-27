@@ -5,6 +5,7 @@
 #include <variant>
 #include <vector>
 
+#include "Brief.hh"
 #include "Rendering.hh"
 
 namespace {
@@ -48,23 +49,32 @@ int main() {
     ir::Entity item = rectangle("r");
     item.properties.push_back({"fill", Paint{Color{Color::Named{Color::NamedColorId::Red}}}});
 
-    const ir::TreeView tree{{{0, true, svg}, {1, true, layer}, {2, true, item}}};
+    const ir::TreeView tree{
+        {{0, true, svg, ir::entity_brief(svg)},
+         {1, true, layer, ir::entity_brief(layer)},
+         {2, true, item, ir::entity_brief(item)}}};
     CHECK(render(tree) ==
           "svg (800 x 600 user units)\n"
           "└── g#layer\n"
-          "    └── rect#r  x=1 y=2 w=3 h=4 fill=red");
+          "    └── rect#r x=1 y=2 w=3 h=4 fill=red");
 
     ir::Entity sibling = rectangle("s");
-    const ir::TreeView siblings{{{0, true, svg}, {1, false, layer}, {2, true, item},
-                                 {1, true, sibling}}};
+    const ir::TreeView siblings{
+        {{0, true, svg, ir::entity_brief(svg)},
+         {1, false, layer, ir::entity_brief(layer)},
+         {2, true, item, ir::entity_brief(item)},
+         {1, true, sibling, ir::entity_brief(sibling)}}};
     CHECK(render(siblings) ==
           "svg (800 x 600 user units)\n"
           "├── g#layer\n"
-          "│   └── rect#r  x=1 y=2 w=3 h=4 fill=red\n"
-          "└── rect#s      x=1 y=2 w=3 h=4");
+          "│   └── rect#r x=1 y=2 w=3 h=4 fill=red\n"
+          "└── rect#s x=1 y=2 w=3 h=4");
 
     CHECK(render(ir::NodeView{svg, std::nullopt}) ==
           "svg (800 x 600 user units)");
+    CHECK(render(ir::BriefView{ir::EntityRef::named("r"),
+                                "* rect#r x=1 y=2"}) ==
+          "* rect#r x=1 y=2");
     CHECK(render(ir::NodeView{item, svg}) ==
           "rect#r  parent=svg\n"
           "  x=1 y=2 w=3 h=4\n"
@@ -135,12 +145,26 @@ int main() {
           "2  rect#r created\n"
           "1  baseline");
 
-    CHECK(render(ir::ZoomView{2.0F}) == "zoom 2x");
-    CHECK(render(ir::TextValue{"plugin text"}) == "plugin text");
-
-    const interpreter::Result result{ir::ResultKind::View, ir::View{ir::TextValue{"done"}}};
+    CHECK(render(ir::PropertyView{{"r", "fill"}, std::string{"red"}}) ==
+          "r.fill=red");
+    const interpreter::Result result{ir::ResultKind::View,
+                                     ir::View{ir::PropertyView{
+                                         {"r", "fill"}, std::string{"red"}}}};
     CHECK(result.ok());
-    CHECK(render(result) == "done");
+    CHECK(render(result) == "r.fill=red");
+
+    CHECK(render(ir::ChangeView{ir::EntityRef::named("r"), true}) ==
+          "r.changed=true");
+    CHECK(render(ir::ChangeView{ir::EntityRef::root(), false}) ==
+          "svg.changed=false");
+
+    CHECK(render(ir::DirectoryView{
+              "C:/work",
+              {{"docs", ir::DirectoryKind::Directory},
+               {"demo.svg", ir::DirectoryKind::File},
+               {"broken", ir::DirectoryKind::Other}}}) ==
+          "[DIR]  docs\n[FILE]  demo.svg\n[OTHER]  broken");
+    CHECK(render(ir::DirectoryView{"C:/empty", {}}) == "(empty directory)");
 
     ir::Entity values = element("v", "test:values", "values");
     values.properties = {
@@ -152,7 +176,8 @@ int main() {
         {"paint", Paint{Color{Color::Named{Color::NamedColorId::Blue}}}},
         {"transform", rotated(30.0F)},
     };
-    const std::string rendered = render(ir::TreeView{{{0, true, values}}});
+    const std::string rendered =
+        render(ir::TreeView{{{0, true, values, ir::entity_brief(values)}}});
     CHECK(rendered.find("text=\"a b\" boolean=true integer=7 number=1.25 length=2 paint=blue") !=
           std::string::npos);
     CHECK(rendered.find("transform=rotate(30)") != std::string::npos);

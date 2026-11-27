@@ -43,6 +43,7 @@ constexpr std::array plugins{
     CoreCommandPlugin{"init", register_init_command},
     CoreCommandPlugin{"read", register_read_command},
     CoreCommandPlugin{"save", register_save_command},
+    CoreCommandPlugin{"dir", register_dir_command},
 };
 
 }  // namespace
@@ -53,7 +54,27 @@ void CoreCommandRegistry::add_command(std::string_view name, Reader read) {
     }
     if (read == nullptr) throw std::invalid_argument("core command '" + std::string{name} + "' has no reader");
     if (find(name) != nullptr) throw std::invalid_argument("duplicate core command: " + std::string{name});
-    commands_.push_back(CoreCommand{std::string{name}, read});
+    command_indices_.emplace(std::string{name}, commands_.size());
+    commands_.push_back(CoreCommand{std::string{name}, read, nullptr});
+}
+
+void CoreCommandRegistry::add_read_command(
+    std::string_view name,
+    CoreReadHandler read_flow) {
+    if (name.empty() || name.find_first_of(" \t\r\n") != std::string_view::npos) {
+        throw std::invalid_argument(
+            "a core command needs one non-empty word");
+    }
+    if (read_flow == nullptr) {
+        throw std::invalid_argument("core command '" + std::string{name} +
+                                    "' has no read handler");
+    }
+    if (find(name) != nullptr) {
+        throw std::invalid_argument("duplicate core command: " +
+                                    std::string{name});
+    }
+    command_indices_.emplace(std::string{name}, commands_.size());
+    commands_.push_back(CoreCommand{std::string{name}, nullptr, read_flow});
 }
 
 void CoreCommandRegistry::add_help(CommandSection section, std::size_t order, std::string text) {
@@ -62,10 +83,8 @@ void CoreCommandRegistry::add_help(CommandSection section, std::size_t order, st
 }
 
 const CoreCommand* CoreCommandRegistry::find(std::string_view name) const {
-    for (const CoreCommand& command : commands_) {
-        if (command.name == name) return &command;
-    }
-    return nullptr;
+    const auto found = command_indices_.find(name);
+    return found == command_indices_.end() ? nullptr : &commands_[found->second];
 }
 
 std::string CoreCommandRegistry::usage() const {

@@ -5,9 +5,11 @@
 // The second level of the dispatch lives here too: `handle<Create>` is the question of which
 // element a create holds, asked where the builders it may answer with are.
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -32,6 +34,65 @@ Node element(std::string svg_id, std::variant<Shape, Container, Text> body) {
 // element is written in two steps and why its words stay where SVG keeps them - inside
 // the element, rather than in a string field of it.
 Node characters(std::string content) { return Node{PlainText{std::move(content)}}; }
+
+LengthPercentage zero() { return Length{0.0F, Length::Unit::UserUnit}; }
+
+using ElementBuilder = Subtree (*)(const std::string&);
+
+Subtree rect_element(const std::string& id) {
+    return Subtree{element(id, Shape{Shape::Rect{zero(), zero(), zero(), zero()}}), {}};
+}
+
+Subtree circle_element(const std::string& id) {
+    return Subtree{element(id, Shape{Shape::Circle{zero(), zero(), zero()}}), {}};
+}
+
+Subtree ellipse_element(const std::string& id) {
+    return Subtree{element(id, Shape{Shape::Ellipse{zero(), zero(), zero(), zero()}}),
+                   {}};
+}
+
+Subtree line_element(const std::string& id) {
+    return Subtree{element(id, Shape{Shape::Line{zero(), zero(), zero(), zero()}}), {}};
+}
+
+Subtree polygon_element(const std::string& id) {
+    return Subtree{element(id, Shape{Shape::Polygon{}}), {}};
+}
+
+Subtree text_element(const std::string& id) {
+    Text text;
+    text.child_attr = ChildAttr{};
+    return Subtree{element(id, std::move(text)), {Subtree{characters(""), {}}}};
+}
+
+Subtree group_element(const std::string& id) {
+    return Subtree{element(id, Container{ChildAttr{}, Container::Group{}}), {}};
+}
+
+struct StringHash {
+    using is_transparent = void;
+
+    [[nodiscard]] std::size_t operator()(std::string_view value) const noexcept {
+        return std::hash<std::string_view>{}(value);
+    }
+};
+
+const std::unordered_map<std::string_view, ElementBuilder, StringHash, std::equal_to<>>&
+element_builders() {
+    static const std::unordered_map<std::string_view, ElementBuilder, StringHash,
+                                    std::equal_to<>>
+        values{
+            {"rect", &rect_element},
+            {"circle", &circle_element},
+            {"ellipse", &ellipse_element},
+            {"line", &line_element},
+            {"polygon", &polygon_element},
+            {"text", &text_element},
+            {"g", &group_element},
+        };
+    return values;
+}
 
 void fill(Node& payload, const std::optional<Color>& color) {
     if (!color) return;
@@ -98,6 +159,18 @@ std::optional<Refusal> dimension_problem(const CreateText& intent) {
 
 std::optional<Refusal> dimension_problem(const CreateGroup&) { return std::nullopt; }
 
+std::optional<Refusal> dimension_problem(const CreateNode& intent) {
+    if (!element_builders().contains(intent.kind)) {
+        return fault::InternalError{};
+    }
+    return std::nullopt;
+}
+
+Subtree raw_element(const std::string& kind, const std::string& id) {
+    const auto builder = element_builders().find(kind);
+    return builder == element_builders().end() ? Subtree{} : builder->second(id);
+}
+
 std::optional<Refusal> subtree_id_problem(const Transaction& transaction, const Subtree& subtree,
                                           std::unordered_set<std::string>& seen) {
     if (std::holds_alternative<SVGNode>(subtree.payload)) {
@@ -123,6 +196,10 @@ Node make_group(std::string svg_id) {
 
 Subtree Editor::new_element(const CreateGroup& intent) const {
     return Subtree{make_group(intent.id), {}};
+}
+
+Subtree Editor::new_element(const CreateNode& intent) const {
+    return raw_element(intent.kind, intent.id);
 }
 
 Subtree Editor::new_element(const CreateRect& intent) const {
@@ -192,4 +269,8 @@ Outcome Editor::create(const T& intent) {
 // it for every kind - the kinds are the alternatives of Create, and nothing is listed twice.
 template<> Outcome Editor::handle<Create>(const Create& intent) {
     return std::visit([this](const auto& element) { return handle(element); }, intent);
+}
+
+template<> Outcome Editor::handle<CreateNode>(const CreateNode& intent) {
+    return create(intent);
 }

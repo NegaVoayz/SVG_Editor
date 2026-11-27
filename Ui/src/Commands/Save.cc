@@ -4,9 +4,9 @@ namespace {
 
 Request parse_save(const Words& words) {
     expect_between(words.size(), 1, 2, "save takes an optional '<file.svg>', and none means the file it was read from");
-    svg_editor::operation::Save intent;
+    svg_editor::ir::Save intent;
     if (words.size() == 2) intent.path = words[1];
-    return svg_editor::operation::Operation{intent};
+    return svg_editor::ir::Operation{intent};
 }
 
 }  // namespace

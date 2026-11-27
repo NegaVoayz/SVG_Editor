@@ -60,7 +60,7 @@ endforeach()
 # Frontend-only kinds must live entirely in their plugins. A host source naming their type
 # ids or create phrases would turn those plugins back into core special cases.
 set(host_sources "")
-foreach(module Editor FileSystem Interpreter Ir Operation Planner Plugin Ui)
+foreach(module Editor FileSystem Interpreter Ir Planner Plugin Ui)
     file(GLOB_RECURSE module_sources
         "${SOURCE_DIR}/${module}/*.cc"
         "${SOURCE_DIR}/${module}/*.hh")

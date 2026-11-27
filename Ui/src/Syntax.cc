@@ -60,7 +60,7 @@ float factor_of(const std::string& word) {
 
 // "/" is the root and anything else is an SVG id. A handle is the hive's internal id,
 // not a name the user can see or type, so a word starting with '#' is just an id here.
-svg_editor::operation::EntityRef reference_of(const std::string& word) {
-    if (word == "/") return svg_editor::operation::EntityRef::root();
-    return svg_editor::operation::EntityRef::named(word);
+svg_editor::ir::EntityRef reference_of(const std::string& word) {
+    if (word == "/") return svg_editor::ir::EntityRef::root();
+    return svg_editor::ir::EntityRef::named(word);
 }

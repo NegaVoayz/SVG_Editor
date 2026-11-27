@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <variant>
 #include <vector>
@@ -52,7 +53,8 @@ std::string node_name(const Transaction& transaction, Id node) {
 // delete on its own, so a delete neither counts it nor reports it as removed.
 std::size_t descendant_count(const Transaction& transaction, Id node) {
     std::size_t count = 0;
-    std::vector<Id> pending = transaction.children(node);
+    std::vector<Id> pending =
+        transaction.children(node) | std::ranges::to<std::vector<Id>>();
     while (!pending.empty()) {
         const Id current = pending.back();
         pending.pop_back();
@@ -103,7 +105,8 @@ template<> Outcome Editor::handle<Front>(const Front& intent) {
         return refused(Kind::Change, fault::RootHasNoSiblings{});
     }
 
-    const std::vector<Id> siblings = edit.children(*parent);
+    const std::vector<Id> siblings =
+        edit.children(*parent) | std::ranges::to<std::vector<Id>>();
     if (!siblings.empty() && siblings.back() == *node) {
         return happened(Kind::Change, event::AlreadyFront{name_of(edit, *node)});
     }
@@ -121,7 +124,8 @@ template<> Outcome Editor::handle<Back>(const Back& intent) {
         return refused(Kind::Change, fault::RootHasNoSiblings{});
     }
 
-    const std::vector<Id> siblings = edit.children(*parent);
+    const std::vector<Id> siblings =
+        edit.children(*parent) | std::ranges::to<std::vector<Id>>();
     if (!siblings.empty() && siblings.front() == *node) {
         return happened(Kind::Change, event::AlreadyBack{name_of(edit, *node)});
     }
@@ -214,10 +218,12 @@ template<> Outcome Editor::handle<Ungroup>(const Ungroup& intent) {
         return refused(Kind::Change, fault::CannotUngroupTopLevelContainer{node_name(edit, node)});
     }
 
-    const std::vector<Id> members = edit.children(node);
+    const std::vector<Id> members =
+        edit.children(node) | std::ranges::to<std::vector<Id>>();
     // What stood after the group keeps standing after its children: each of them is
     // placed before that node, in order, which leaves them in the order they had.
-    const std::vector<Id> siblings = edit.children(*parent);
+    const std::vector<Id> siblings =
+        edit.children(*parent) | std::ranges::to<std::vector<Id>>();
     const auto at = std::find(siblings.begin(), siblings.end(), node);
     const Id anchor = (at != siblings.end() && at + 1 != siblings.end()) ? *(at + 1) : no_id;
 

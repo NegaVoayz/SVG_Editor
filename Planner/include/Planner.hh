@@ -1,8 +1,11 @@
 #pragma once
 
 #include <span>
+#include <generator>
 #include <string>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 #include "Document.hh"
 #include "Editor.hh"
@@ -25,11 +28,33 @@ public:
     Planner(Document& document, Editor& editor, FileSystem& filesystem);
 
     Outcome dispatch(const Intent& intent);
+    Outcome dispatch_staged(const Intent& intent);
 
-    // Plugin commands can combine several tree edits into one history entry. Routing the
-    // batch through the Planner keeps Editor's transaction and document checks in one
-    // place, just as a single change Intent does.
-    Outcome dispatch_batch(std::span<const TreeChangeIntent> intents, std::string summary);
+    void begin_transaction() { editor_.begin_transaction(); }
+    void commit_transaction(event::EditEvent event, std::size_t steps) {
+        editor_.commit_transaction(std::move(event), steps);
+    }
+    void rollback_transaction() { editor_.rollback_transaction(); }
+    [[nodiscard]] bool transaction_open() const { return editor_.transaction_open(); }
+
+    [[nodiscard]] bool has_document() const { return editor_.has_document(); }
+    [[nodiscard]] Id root() const { return editor_.root(); }
+    [[nodiscard]] std::optional<Node> node(Id id) const { return editor_.view_node(id); }
+    [[nodiscard]] std::generator<Id> children(Id parent) const {
+        return editor_.view_children(parent);
+    }
+    [[nodiscard]] std::optional<Id> parent(Id node) const {
+        return editor_.view_parent(node);
+    }
+    [[nodiscard]] std::optional<Id> find(std::string_view svg_id) const {
+        return editor_.view_find(svg_id);
+    }
+    [[nodiscard]] Transform transform(Id node) const {
+        return editor_.view_transform(node);
+    }
+    [[nodiscard]] std::size_t element_count() const {
+        return editor_.view_element_count();
+    }
 
 private:
     // Every instruction that is a change goes to the Editor, and which instructions
@@ -44,7 +69,9 @@ private:
             return editor_.translate(ChangeIntent{intent});
         } else if constexpr (std::is_constructible_v<FileIntent, T>) {
             const Outcome outcome = filesystem_.translate(FileIntent{intent});
-            if (outcome.ok()) editor_.refresh_history();
+            // Directory queries are file-level reads, not context changes. Only the
+            // context outcomes can have moved the document's history baseline.
+            if (outcome.ok() && outcome.kind != Kind::View) editor_.refresh_history();
             return outcome;
         } else {
             static_assert(false, "the Planner has no route for this intent");
@@ -55,5 +82,4 @@ private:
     Document& document_;
     Editor& editor_;
     FileSystem& filesystem_;
-    float zoom_ = 1.0F;
 };

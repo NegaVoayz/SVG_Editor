@@ -2,10 +2,14 @@
 
 #include <cstddef>
 #include <expected>
+#include <functional>
+#include <generator>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "InterpreterApi.hh"
@@ -29,42 +33,80 @@ public:
 
     void merge(DataPluginSet& staged, const std::string& source);
     void merge(OperationPluginSet& staged, const std::string& source);
+    void merge(BriefPluginSet& staged, const std::string& source);
 
-    // Returns no value when no registered exact phrase matches. A matching phrase always
-    // returns either the parsed frontend operation or a typed parse failure.
-    [[nodiscard]] std::optional<std::expected<operation::Operation, ir::Failure>>
-    parse_operation(std::span<const std::string> words);
-
-    [[nodiscard]] bool has_operation_phrase(std::string_view phrase) const;
-    [[nodiscard]] std::string help() const;
     [[nodiscard]] const std::vector<std::string>& warnings() const { return warnings_; }
     [[nodiscard]] bool has_type(std::string_view type_id) const;
-    [[nodiscard]] ir::TreeView tree() { return project_tree(); }
+    [[nodiscard]] ir::TreeView tree();
     [[nodiscard]] std::optional<ir::Entity> entity(std::string_view id);
     [[nodiscard]] std::optional<ir::Entity> parent(std::string_view id);
 
-    Result dispatch(const operation::Operation& operation);
+    Result dispatch(const ir::Operation& operation);
+    Result query(const ir::Operation& operation);
+    CommandResult invoke_command(UserCommandHandler handler,
+                                 ParsedCommandView command);
+    [[nodiscard]] bool has_operation_handler(ir::TypeId type,
+                                             ir::OperationKind kind) const;
 
 private:
-    class Session final : public BackendSession {
+    class ReadSession final : public ir::ReadFlow {
     public:
-        Session(Interpreter& interpreter) : interpreter_(interpreter) {}
-
-        bool has_document() const override;
-        Id root() const override;
-        std::optional<Node> node(Id id) const override;
-        bool has_node(Id id) const override;
-        std::vector<Id> children(Id parent) const override;
-        std::optional<Id> parent(Id node) const override;
-        std::optional<Id> find(std::string_view svg_id) const override;
-        Transform transform(Id node) const override;
-        std::size_t element_count() const override;
-        Outcome dispatch_backend(const Intent& intent) override;
-        Outcome apply_backend(std::span<const TreeChangeIntent> intents,
-                              std::string summary) override;
+        explicit ReadSession(Interpreter& interpreter) : interpreter_(interpreter) {}
+        Result execute(const ir::Operation& operation) override;
 
     private:
         Interpreter& interpreter_;
+    };
+
+    class FlowSession final : public ir::Flow {
+    public:
+        FlowSession(Interpreter& interpreter, bool writable, bool allow_hidden = false)
+            : interpreter_(interpreter), writable_(writable), allow_hidden_(allow_hidden) {}
+        Result execute(const ir::Operation& operation) override;
+        [[nodiscard]] bool writable() const override { return writable_; }
+        [[nodiscard]] bool allow_hidden() const { return allow_hidden_; }
+
+        std::size_t steps = 0;
+        std::size_t writes = 0;
+        std::optional<event::EditEvent> only_event;
+        std::size_t depth = 0;
+
+    private:
+        Interpreter& interpreter_;
+        bool writable_;
+        bool allow_hidden_;
+    };
+
+    class ProjectorFlow final : public ReadIntentFlow {
+    public:
+        explicit ProjectorFlow(Interpreter& interpreter)
+            : interpreter_(interpreter) {}
+
+        Outcome execute(const ReadIntent& intent) override;
+
+    private:
+        Interpreter& interpreter_;
+    };
+
+    class IntentSession final : public IntentFlow {
+    public:
+        IntentSession(Interpreter& interpreter, FlowSession& flow)
+            : interpreter_(interpreter), flow_(flow) {}
+
+        Outcome execute(const ReadIntent& intent) override;
+        Outcome execute(const TreeIntent& intent) override;
+        [[nodiscard]] std::optional<Result> last_result() const override {
+            return last_result_;
+        }
+        [[nodiscard]] bool has_failure() const { return has_failure_; }
+        [[nodiscard]] const Result& failure() const { return failure_; }
+
+    private:
+        Interpreter& interpreter_;
+        FlowSession& flow_;
+        bool has_failure_ = false;
+        Result failure_;
+        std::optional<Result> last_result_;
     };
 
     struct IndexedEntity {
@@ -73,35 +115,65 @@ private:
         bool hidden = false;
     };
 
+    struct TypeHandlers {
+        std::string plugin_id;
+        std::unordered_map<ir::OperationKind, TypeOperationHandler> operations;
+    };
+
+    struct TypeHash {
+        using is_transparent = void;
+
+        [[nodiscard]] std::size_t operator()(std::string_view value) const noexcept {
+            return std::hash<std::string_view>{}(value);
+        }
+    };
+
+    template<typename T>
+    using TypeMap =
+        std::unordered_map<ir::TypeId, T, TypeHash, std::equal_to<>>;
+
     struct ProjectionIndex {
         std::vector<IndexedEntity> nodes;
         std::vector<Id> hidden;
+        std::unordered_map<Id, std::size_t> by_node;
+        TypeMap<std::size_t> by_id;
     };
 
-    struct ExtensionBinding {
-        std::string phrase;
-        std::vector<std::string> words;
-        std::size_t registration_index = 0;
-    };
-
-    Result dispatch_intent(const Intent& intent);
-    Result dispatch_property(const operation::SetProperty& property);
-    Result dispatch_plugin_result(const PluginResult& result);
+    Result dispatch_in_transaction(const ir::Operation& operation, FlowSession& flow);
+    Result dispatch_typed(const ir::Operation& operation, FlowSession& flow);
+    Result dispatch_core(const ir::Operation& operation, FlowSession& flow);
+    Result dispatch_primitive(const ir::Operation& operation, FlowSession& flow);
+    Result dispatch_intent(const Intent& intent, FlowSession& flow, bool counts_as_write,
+                           bool allow_hidden);
+    Result dispatch_primitive_property(const ir::PropertyRef& property, FlowSession& flow);
+    Result dispatch_write_property(const ir::WriteProperty& property, FlowSession& flow);
+    Result dispatch_read_property(const ir::PropertyRef& property);
+    Result execute_read(const ir::Operation& operation);
+    std::optional<ir::Entity> target_entity(const ir::EntityRef& reference,
+                                            bool include_hidden = false);
     Result from_backend(const Outcome& outcome);
-    std::optional<Intent> translate_operation(const operation::Operation& operation);
-    std::expected<Intent, ir::Failure> translate_core_property(
-        const operation::SetProperty& property, const NodeRef& node) const;
-    std::optional<NodeRef> backend_ref(const operation::EntityRef& reference);
-
+    std::optional<Intent> translate_operation(const ir::Operation& operation);
+    std::optional<NodeRef> backend_ref(const ir::EntityRef& reference) const;
+    std::optional<Id> resolve_raw_entity(const ir::EntityRef& reference) const;
+    std::optional<Id> resolve_entity(const ir::EntityRef& reference,
+                                     bool include_hidden = false);
+    std::optional<Id> direct_node(std::string_view id) const;
+    std::optional<NodeView> backend_node(Id node);
+    std::vector<Id> backend_children(Id node);
     ProjectionIndex build_index();
     ir::Entity project_node(Id node);
     ir::Entity standard_projection(Id node);
+    std::optional<ir::Value> standard_property(Id node, std::string_view name);
     std::optional<ir::Entity> entity_for(Id node);
     std::optional<ir::Entity> parent_entity(const ProjectionIndex& index, Id node);
-    ir::TreeView project_tree(std::optional<Id> root = std::nullopt);
+    std::generator<std::string> brief_fragments(const ir::Entity& entity);
+    std::string project_brief(Id node, bool raw = false);
     ir::NodeView project_show(Id node);
+    ir::NodeView project_raw_show(Id node);
+    ir::ChildrenView project_children(Id node);
+    ir::ChildrenView project_raw_children(Id node);
     std::optional<Id> visible_node(const ProjectionIndex& index,
-                                   const operation::EntityRef& reference);
+                                   const ir::EntityRef& reference);
 
     ir::Report translate_event(const Event& event) const;
     ir::HistoryView translate_history(const HistoryView& history) const;
@@ -110,8 +182,9 @@ private:
     Document& document_;
     Planner& planner_;
     std::vector<DataRegistration> data_;
-    std::vector<OperationRegistration> operations_;
-    std::vector<ExtensionBinding> extensions_;
+    TypeMap<std::size_t> data_by_type_;
+    TypeMap<TypeHandlers> handlers_by_type_;
+    std::vector<BriefRegistration> briefs_;
     std::vector<std::string> warnings_;
 };
 

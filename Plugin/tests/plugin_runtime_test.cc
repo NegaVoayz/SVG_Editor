@@ -29,16 +29,24 @@ int failures = 0;
         }                                                                    \
     } while (false)
 
-bool has_warning(const std::vector<std::string>& warnings, std::string_view fragment) {
+bool has_warning(const std::vector<std::string>& warnings,
+                 std::string_view fragment) {
     for (const std::string& warning : warnings) {
         if (warning.find(fragment) != std::string::npos) return true;
     }
     return false;
 }
 
-svg_editor::ir::Result invoke(svg_editor::plugin::PluginRuntime& runtime,
-                              std::vector<std::string> words) {
-    return runtime.invoke(svg_editor::plugin::ParsedCommandView{words});
+svg_editor::interpreter::CommandResult invoke(
+    svg_editor::plugin::PluginRuntime& runtime,
+    std::vector<std::string> words) {
+    return runtime.invoke(
+        svg_editor::interpreter::ParsedCommandView{words});
+}
+
+const svg_editor::ir::Result& result_of(
+    const svg_editor::interpreter::CommandResult& outcome) {
+    return std::get<svg_editor::ir::Result>(outcome);
 }
 
 }  // namespace
@@ -58,65 +66,80 @@ int main() {
     CHECK(runtime.has_command("firstwin"));
     CHECK(runtime.has_command("make"));
     CHECK(runtime.has_command("echoargs"));
+    CHECK(runtime.has_command("badread"));
+    CHECK(runtime.has_command("say"));
+    CHECK(runtime.has_command("one"));
     CHECK(!runtime.has_command("tree"));
     CHECK(has_warning(runtime.warnings(), "badload.dll"));
-    CHECK(has_warning(runtime.warnings(), "bad_abi"));
-    CHECK(has_warning(runtime.warnings(), "cannot replace built-in command 'tree'"));
-    CHECK(has_warning(runtime.warnings(), "command 'firstwin' was already registered"));
+    CHECK(has_warning(runtime.warnings(),
+                      "ABI version 5 does not match host version 11"));
+    CHECK(has_warning(runtime.warnings(),
+                      "cannot replace command 'tree'"));
+    CHECK(has_warning(runtime.warnings(),
+                      "cannot replace command 'firstwin'"));
+    CHECK(has_warning(runtime.warnings(),
+                      "duplicate frontend type 'fixture.type'"));
     CHECK(has_warning(runtime.warnings(), "invalid fixture schema"));
-    CHECK(has_warning(interpreter.warnings(), "duplicate frontend type 'fixture.type'"));
-    CHECK(has_warning(interpreter.warnings(), "duplicate operation registration"));
     CHECK(interpreter.has_type("fixture.type"));
-    CHECK(interpreter.has_operation_phrase("fixture create"));
+    CHECK(interpreter.has_operation_handler("fixture.type",
+                                            svg_editor::ir::OperationKind::Move));
+    CHECK(!interpreter.has_operation_handler(
+        "fixture.type", svg_editor::ir::OperationKind::Delete));
 
-    const svg_editor::ir::Result first = invoke(runtime, {"firstwin"});
-    CHECK(first.ok());
-    if (first.ok()) {
-        const auto* view = std::get_if<svg_editor::ir::View>(&first.result);
-        CHECK(view != nullptr);
-        if (view != nullptr) {
-            const auto* text = std::get_if<svg_editor::ir::TextValue>(view);
-            CHECK(text != nullptr);
-            if (text != nullptr) CHECK(text->text == "first");
-        }
-    }
+    const svg_editor::interpreter::CommandResult first =
+        invoke(runtime, {"firstwin"});
+    const auto* first_text =
+        std::get_if<svg_editor::interpreter::CommandOutput>(&first);
+    CHECK(first_text != nullptr);
+    if (first_text != nullptr) CHECK(first_text->text == "first");
 
-    const svg_editor::ir::Result echoed =
+    const svg_editor::interpreter::CommandResult echoed =
         invoke(runtime, {"echoargs", "a b", "rgb(0, 255, 0)"});
-    CHECK(echoed.ok());
-    if (const auto* view = std::get_if<svg_editor::ir::View>(&echoed.result)) {
-        if (const auto* text = std::get_if<svg_editor::ir::TextValue>(view)) {
-            CHECK(text->text == "echoargs|a b|rgb(0, 255, 0)");
-        }
+    const auto* echo_text =
+        std::get_if<svg_editor::interpreter::CommandOutput>(&echoed);
+    CHECK(echo_text != nullptr);
+    if (echo_text != nullptr) {
+        CHECK(echo_text->text == "echoargs|a b|rgb(0, 255, 0)");
     }
 
     const std::size_t before_make = document.position();
-    const svg_editor::ir::Result made = invoke(runtime, {"make"});
-    CHECK(made.ok());
-    CHECK(made.kind == svg_editor::ir::ResultKind::Change);
+    const auto made = invoke(runtime, {"make"});
+    CHECK(std::holds_alternative<svg_editor::interpreter::CommandOutput>(made));
     CHECK(document.position() == before_make + 1);
     CHECK(document.find("fixture-created").has_value());
 
-    const std::size_t before_failure = document.position();
-    const svg_editor::ir::Result exploded = invoke(runtime, {"explode"});
-    CHECK(!exploded.ok());
-    CHECK(document.position() == before_failure);
-    if (const auto* failure = std::get_if<svg_editor::ir::Failure>(&exploded.result)) {
-        CHECK(failure->code == "exception");
-    }
+    const std::size_t before_read_failure = document.position();
+    const auto badread = invoke(runtime, {"badread"});
+    CHECK(!result_of(badread).ok());
+    CHECK(document.position() == before_read_failure);
+    CHECK(!document.find("forbidden").has_value());
 
-    const std::vector<std::string> words{"fixture", "create"};
-    const auto parsed = interpreter.parse_operation(words);
-    CHECK(parsed.has_value());
-    CHECK(parsed.has_value() && parsed->has_value());
-    if (parsed.has_value() && parsed->has_value()) {
-        const svg_editor::ir::Result report = interpreter.dispatch(**parsed);
-        CHECK(report.ok());
-        if (const auto* value = std::get_if<svg_editor::ir::Report>(&report.result)) {
-            CHECK(value->summary == "fixture operation");
-        }
-    }
-    CHECK(!interpreter.parse_operation(std::array<std::string, 1>{"nothing"}).has_value());
+    CHECK(interpreter.dispatch(
+              svg_editor::ir::CreateNode{"paint", "svg:rect"})
+              .ok());
+    CHECK(interpreter.dispatch(
+              svg_editor::ir::WriteProperty{
+                  {"paint", "fill"},
+                  Paint{Color{Color::Named{Color::NamedColorId::Green}}}})
+              .ok());
+    const std::size_t before_say = document.position();
+    const auto said = invoke(runtime, {"say", "paint"});
+    CHECK(result_of(said).ok());
+    CHECK(document.position() == before_say + 1);
+    CHECK(document.find("paint-color").has_value());
+
+    const auto one = invoke(runtime, {"one"});
+    CHECK(result_of(one).ok());
+    CHECK(std::holds_alternative<svg_editor::ir::View>(
+        result_of(one).result));
+
+    const std::size_t before_failure = document.position();
+    const auto exploded = invoke(runtime, {"explode"});
+    const auto* failure =
+        std::get_if<svg_editor::ir::Failure>(&result_of(exploded).result);
+    CHECK(failure != nullptr);
+    CHECK(document.position() == before_failure);
+    if (failure != nullptr) CHECK(failure->code == "exception");
 
     return failures == 0 ? 0 : 1;
 }

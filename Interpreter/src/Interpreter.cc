@@ -7,13 +7,16 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 
 #include "Document.hh"
+#include "Brief.hh"
 #include "ElementName.hh"
 #include "Exhaustive.hh"
 #include "OperationValues.hh"
+#include "Read.hh"
 
 namespace svg_editor::interpreter {
 
@@ -38,47 +41,46 @@ std::string quote_if_needed(std::string_view text) {
 
 std::string quoted(std::string_view text) { return "\"" + escape_for_display(text) + "\""; }
 
-std::string text_of(const Document& document, Id node) {
+std::string_view operation_name(ir::OperationKind kind) {
+    switch (kind) {
+        case ir::OperationKind::Init: return "init";
+        case ir::OperationKind::ReadFile: return "read";
+        case ir::OperationKind::Save: return "save";
+        case ir::OperationKind::SetCanvas: return "canvas";
+        case ir::OperationKind::ShowChildren: return "show children";
+        case ir::OperationKind::ShowHistory: return "history";
+        case ir::OperationKind::Undo: return "undo";
+        case ir::OperationKind::Redo: return "redo";
+        case ir::OperationKind::Checkout: return "checkout";
+        case ir::OperationKind::CreateNode: return "create node";
+        case ir::OperationKind::ShowNode: return "show";
+        case ir::OperationKind::ReadProperty: return "read property";
+        case ir::OperationKind::WriteProperty: return "write property";
+        case ir::OperationKind::SetProperty: return "set";
+        case ir::OperationKind::Move: return "move";
+        case ir::OperationKind::Scale: return "scale";
+        case ir::OperationKind::Delete: return "delete";
+        case ir::OperationKind::Ungroup: return "ungroup";
+        case ir::OperationKind::Front: return "front";
+        case ir::OperationKind::Back: return "back";
+        case ir::OperationKind::AddTo: return "addto";
+        case ir::OperationKind::Group: return "group";
+        case ir::OperationKind::HasChanged: return "has changed";
+        case ir::OperationKind::Brief: return "brief";
+        case ir::OperationKind::ListDirectory: return "dir";
+    }
+    return "operation";
+}
+
+std::string text_of(const Planner& planner, Id node) {
     std::string text;
-    for (const Id child : document.children(node)) {
-        const std::optional<Node> payload = document.node(child);
+    for (const Id child : planner.children(node)) {
+        const std::optional<Node> payload = planner.node(child);
         if (payload && std::holds_alternative<PlainText>(*payload)) {
             text += std::get<PlainText>(*payload).content;
         }
     }
     return text;
-}
-
-std::optional<NodeRef> primary_target(const Intent& intent) {
-    return std::visit(
-        [](const auto& value) -> std::optional<NodeRef> {
-            using T = std::remove_cvref_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, Create>) {
-                return std::visit(
-                    [](const auto& create) -> std::optional<NodeRef> { return create.parent; },
-                    value);
-            } else if constexpr (std::is_same_v<T, Set>) {
-                return std::visit(
-                    [](const auto& attribute) -> std::optional<NodeRef> { return attribute.node; },
-                    value);
-            } else if constexpr (std::is_same_v<T, Group>) {
-                if (value.nodes.empty()) return std::nullopt;
-                return value.nodes.front();
-            } else if constexpr (std::is_same_v<T, AddTo>) {
-                return value.parent;
-            } else if constexpr (std::is_same_v<T, Init> || std::is_same_v<T, Read> ||
-                                 std::is_same_v<T, Save> || std::is_same_v<T, Zoom> ||
-                                 std::is_same_v<T, ShowHistory> || std::is_same_v<T, Undo> ||
-                                 std::is_same_v<T, Redo> || std::is_same_v<T, Checkout> ||
-                                 std::is_same_v<T, SetCanvas>) {
-                return std::nullopt;
-            } else if constexpr (requires { value.node; }) {
-                return value.node;
-            } else {
-                return std::nullopt;
-            }
-        },
-        intent);
 }
 
 std::vector<NodeRef> all_refs(const Intent& intent) {
@@ -88,6 +90,8 @@ std::vector<NodeRef> all_refs(const Intent& intent) {
             using T = std::remove_cvref_t<decltype(value)>;
             if constexpr (std::is_same_v<T, Create>) {
                 std::visit([&refs](const auto& create) { refs.push_back(create.parent); }, value);
+            } else if constexpr (std::is_same_v<T, CreateNode>) {
+                refs.push_back(value.parent);
             } else if constexpr (std::is_same_v<T, Set>) {
                 std::visit([&refs](const auto& attribute) { refs.push_back(attribute.node); }, value);
             } else if constexpr (std::is_same_v<T, Group>) {
@@ -112,31 +116,26 @@ void add_paint(std::vector<ir::Property>& properties, std::string name,
     if (value) properties.push_back(ir::Property{std::move(name), *value});
 }
 
-std::string canvas_side(const MaybeLengthPercentage& value) {
-    const std::optional<LengthPercentage> present = present_length_percentage(value);
-    if (!present) return "unset";
-    if (std::holds_alternative<Length>(*present) &&
-        std::get<Length>(*present).unit == Length::Unit::UserUnit) {
-        return number_text(std::get<Length>(*present).value) + " user units";
-    }
-    return to_text(*present);
+FieldValue field_value(const ir::Value& value) {
+    return std::visit([](const auto& item) -> FieldValue { return item; }, value);
 }
 
-std::string canvas_size(const Container::SVG& canvas) {
-    const std::optional<LengthPercentage> width = present_length_percentage(canvas.width);
-    const std::optional<LengthPercentage> height = present_length_percentage(canvas.height);
-    if (!width && !height) return "unsized";
-    if (width && height && std::holds_alternative<Length>(*width) &&
-        std::holds_alternative<Length>(*height) &&
-        std::get<Length>(*width).unit == std::get<Length>(*height).unit) {
-        const Length& w = std::get<Length>(*width);
-        const Length& h = std::get<Length>(*height);
-        const std::string unit = w.unit == Length::Unit::UserUnit
-                                     ? " user units"
-                                     : " " + std::string{unit_text(w.unit)};
-        return number_text(w.value) + " x " + number_text(h.value) + unit;
+template<typename T>
+std::optional<event::EditEvent> edit_event_of(const T& value) {
+    if constexpr (std::is_constructible_v<event::EditEvent, T>) {
+        return event::EditEvent{value};
+    } else {
+        return std::nullopt;
     }
-    return canvas_side(canvas.width) + " x " + canvas_side(canvas.height);
+}
+
+std::optional<event::EditEvent> edit_event_of(const Event& event) {
+    return std::visit(
+        [](const auto& value) -> std::optional<event::EditEvent> {
+            using T = std::remove_cvref_t<decltype(value)>;
+            return edit_event_of<T>(value);
+        },
+        event);
 }
 
 std::string node_label(const event::NodeName& name) {
@@ -337,8 +336,6 @@ std::string refusal_message(const Refusal& refusal) {
                 return "cannot ungroup top-level container: " + quote_if_needed(value.name);
             } else if constexpr (std::is_same_v<T, fault::ScaleFactorNotPositive>) {
                 return "scale factor must be positive";
-            } else if constexpr (std::is_same_v<T, fault::ZoomFactorNotPositive>) {
-                return "zoom factor must be positive";
             } else if constexpr (std::is_same_v<T, fault::TransformHasNoScope>) {
                 return "transform does not take cascade or restrict";
             } else if constexpr (std::is_same_v<T, fault::EmptyContainer>) {
@@ -376,6 +373,8 @@ std::string refusal_message(const Refusal& refusal) {
                 return "cannot read file: " + quote_if_needed(value.path);
             } else if constexpr (std::is_same_v<T, fault::CannotWriteFile>) {
                 return "cannot write file: " + quote_if_needed(value.path);
+            } else if constexpr (std::is_same_v<T, fault::CannotReadDirectory>) {
+                return "cannot read directory: " + value.path;
             } else if constexpr (std::is_same_v<T, fault::InvalidSvg>) {
                 const SvgDiagnostic& diagnostic = value.diagnostic;
                 std::string message = "cannot parse SVG";
@@ -478,15 +477,12 @@ void Interpreter::merge(DataPluginSet& staged, const std::string& source) {
         warnings_.push_back(source + ": " + warning);
     }
     for (const DataRegistration& registration : staged.registrations()) {
-        const bool duplicate =
-            std::any_of(data_.begin(), data_.end(), [&](const DataRegistration& existing) {
-                return existing.descriptor.id == registration.descriptor.id;
-            });
-        if (duplicate) {
+        if (data_by_type_.contains(registration.descriptor.id)) {
             warnings_.push_back(source + ": duplicate frontend type '" +
                                 registration.descriptor.id + "'; keeping the first");
             continue;
         }
+        data_by_type_.emplace(registration.descriptor.id, data_.size());
         data_.push_back(registration);
     }
 }
@@ -496,262 +492,232 @@ void Interpreter::merge(OperationPluginSet& staged, const std::string& source) {
         warnings_.push_back(source + ": " + warning);
     }
     for (const OperationRegistration& registration : staged.registrations()) {
-        const bool duplicate_interceptor =
-            registration.intercept != nullptr &&
-            std::any_of(operations_.begin(), operations_.end(),
-                        [&](const OperationRegistration& existing) {
-                            return existing.type_id == registration.type_id &&
-                                   existing.intercept != nullptr;
-                        });
-        const bool duplicate_property =
-            registration.set_property != nullptr &&
-            std::any_of(operations_.begin(), operations_.end(),
-                        [&](const OperationRegistration& existing) {
-                            return existing.type_id == registration.type_id &&
-                                   existing.set_property != nullptr;
-                        });
-        const bool duplicate_extension =
-            registration.extension &&
-            std::any_of(operations_.begin(), operations_.end(),
-                        [&](const OperationRegistration& existing) {
-                            return existing.extension &&
-                                   existing.extension->phrase == registration.extension->phrase;
-                        });
-        if (duplicate_interceptor || duplicate_extension || duplicate_property) {
-            warnings_.push_back(source + ": duplicate operation registration for '" +
-                                registration.type_id + "'; keeping the first");
-            continue;
-        }
         if (!has_type(registration.type_id)) {
             warnings_.push_back(source + ": operation plugin names an unregistered type '" +
                                 registration.type_id + "'");
             continue;
         }
-        operations_.push_back(registration);
-        if (registration.extension) {
-            ExtensionBinding binding;
-            binding.phrase = registration.extension->phrase;
-            std::size_t begin = 0;
-            while (begin < binding.phrase.size()) {
-                const std::size_t end = binding.phrase.find(' ', begin);
-                binding.words.push_back(binding.phrase.substr(
-                    begin, end == std::string::npos ? std::string::npos : end - begin));
-                if (end == std::string::npos) break;
-                begin = end + 1;
+
+        auto [located, inserted] = handlers_by_type_.try_emplace(
+            registration.type_id, TypeHandlers{registration.plugin_id, {}});
+        TypeHandlers& handlers = located->second;
+        if (inserted) handlers.plugin_id = registration.plugin_id;
+
+        for (const TypeOperationRegistration& operation : registration.handlers) {
+            if (!handlers.operations.emplace(operation.kind, operation.handle).second) {
+                warnings_.push_back(source + ": duplicate operation handler for '" +
+                                    registration.type_id + "'; keeping the first");
             }
-            binding.registration_index = operations_.size() - 1;
-            extensions_.push_back(std::move(binding));
         }
     }
-    std::sort(extensions_.begin(), extensions_.end(),
-              [](const ExtensionBinding& left, const ExtensionBinding& right) {
-                  return left.words.size() > right.words.size();
-              });
 }
 
-bool Interpreter::has_operation_phrase(std::string_view phrase) const {
-    return std::any_of(extensions_.begin(), extensions_.end(),
-                       [&](const ExtensionBinding& binding) { return binding.phrase == phrase; });
-}
-
-std::string Interpreter::help() const {
-    std::string result;
-    for (const ExtensionBinding& binding : extensions_) {
-        const OperationRegistration& registration = operations_[binding.registration_index];
-        result += "           " + binding.phrase;
-        if (binding.phrase.size() < 24) result.append(24 - binding.phrase.size(), ' ');
-        else result += "  ";
-        result += registration.extension->help;
-        result += '\n';
+void Interpreter::merge(BriefPluginSet& staged, const std::string& source) {
+    for (const std::string& warning : staged.warnings()) {
+        warnings_.push_back(source + ": " + warning);
     }
-    return result;
+    for (const BriefRegistration& registration : staged.registrations()) {
+        if (!registration.type_id.empty() &&
+            !has_type(registration.type_id)) {
+            warnings_.push_back(source + ": brief plugin names an unregistered type '" +
+                                registration.type_id + "'");
+            continue;
+        }
+        briefs_.push_back(registration);
+    }
 }
 
 bool Interpreter::has_type(std::string_view type_id) const {
-    return std::any_of(data_.begin(), data_.end(), [&](const DataRegistration& registration) {
-        return registration.descriptor.id == type_id;
-    });
+    return data_by_type_.contains(type_id);
+}
+
+ir::TreeView Interpreter::tree() {
+    ReadSession flow{*this};
+    ir::Result result = ir::read_tree(flow);
+    if (!result.ok()) return {};
+    const auto* view = std::get_if<ir::View>(&result.result);
+    if (view == nullptr) return {};
+    const auto* tree = std::get_if<ir::TreeView>(view);
+    return tree == nullptr ? ir::TreeView{} : *tree;
 }
 
 std::optional<ir::Entity> Interpreter::entity(std::string_view id) {
     const ProjectionIndex index = build_index();
-    for (const IndexedEntity& entry : index.nodes) {
-        if (!entry.hidden && entry.entity.id == id) return entry.entity;
+    const auto entry = index.by_id.find(id);
+    if (entry == index.by_id.end() || index.nodes[entry->second].hidden) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    return index.nodes[entry->second].entity;
 }
 
 std::optional<ir::Entity> Interpreter::parent(std::string_view id) {
     const ProjectionIndex index = build_index();
-    for (const IndexedEntity& entry : index.nodes) {
-        if (entry.hidden || entry.entity.id != id) continue;
-        return parent_entity(index, entry.node);
+    const auto entry = index.by_id.find(id);
+    if (entry == index.by_id.end() || index.nodes[entry->second].hidden) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    return parent_entity(index, index.nodes[entry->second].node);
 }
 
-std::optional<std::expected<operation::Operation, ir::Failure>> Interpreter::parse_operation(
-    std::span<const std::string> words) {
-    for (const ExtensionBinding& binding : extensions_) {
-        if (words.size() < binding.words.size()) continue;
-        bool matches = true;
-        for (std::size_t index = 0; index < binding.words.size(); ++index) {
-            if (words[index] != binding.words[index]) {
-                matches = false;
-                break;
-            }
-        }
-        if (!matches) continue;
-
-        const OperationRegistration& registration = operations_[binding.registration_index];
-        try {
-            std::expected<operation::ExtensionOperation, ir::Failure> parsed =
-                registration.extension->parse(ParsedOperationView{
-                    binding.phrase, words.subspan(binding.words.size())});
-            if (!parsed) return std::unexpected(std::move(parsed.error()));
-            if (parsed->type != registration.type_id) {
-                return std::unexpected(ir::Failure{
-                    registration.plugin_id, "bad-operation",
-                    "operation parser returned type '" + parsed->type + "' instead of '" +
-                        registration.type_id + "'"});
-            }
-            return operation::Operation{std::move(*parsed)};
-        } catch (const std::exception& error) {
-            return std::unexpected(
-                ir::Failure{registration.plugin_id, "parse", error.what()});
-        } catch (...) {
-            return std::unexpected(
-                ir::Failure{registration.plugin_id, "parse", "operation parsing failed"});
-        }
-    }
-    return std::nullopt;
-}
-
-std::optional<NodeRef> Interpreter::backend_ref(const operation::EntityRef& reference) {
+std::optional<NodeRef> Interpreter::backend_ref(const ir::EntityRef& reference) const {
     if (reference.is_root()) return NodeRef{RootRef{}};
     if (reference.id.empty()) return std::nullopt;
     return NodeRef{SvgIdRef{reference.id}};
 }
 
-std::optional<Intent> Interpreter::translate_operation(const operation::Operation& operation) {
+std::optional<Id> Interpreter::resolve_raw_entity(
+    const ir::EntityRef& reference) const {
+    if (reference.is_root() || reference.id == "svg") {
+        return planner_.has_document()
+                   ? std::optional<Id>{planner_.root()}
+                   : std::nullopt;
+    }
+    return direct_node(reference.id);
+}
+
+std::optional<Id> Interpreter::direct_node(std::string_view id) const {
+    if (id == "svg") {
+        const Id root = planner_.root();
+        return root == no_id ? std::nullopt : std::optional<Id>{root};
+    }
+    return planner_.find(id);
+}
+
+std::optional<NodeView> Interpreter::backend_node(Id node) {
+    const Outcome outcome =
+        planner_.dispatch(Show{NodeRef{HandleRef{node}}});
+    if (!outcome.ok()) return std::nullopt;
+    const auto* view = std::get_if<NodeView>(&outcome.view());
+    return view == nullptr ? std::nullopt : std::optional<NodeView>{*view};
+}
+
+std::vector<Id> Interpreter::backend_children(Id node) {
+    const Outcome outcome =
+        planner_.dispatch(ShowChildren{NodeRef{HandleRef{node}}});
+    if (!outcome.ok()) return {};
+    const auto* view = std::get_if<ChildrenView>(&outcome.view());
+    if (view == nullptr) return {};
+    std::vector<Id> children;
+    children.reserve(view->children.size());
+    for (const ChildView& child : view->children) {
+        children.push_back(child.node);
+    }
+    return children;
+}
+
+std::optional<Id> Interpreter::resolve_entity(const ir::EntityRef& reference,
+                                              bool include_hidden) {
+    if (reference.is_root()) {
+        const Id root = planner_.root();
+        return root == no_id ? std::nullopt : std::optional<Id>{root};
+    }
+    if (reference.id == "svg") {
+        const Id root = planner_.root();
+        return root == no_id ? std::nullopt : std::optional<Id>{root};
+    }
+    if (include_hidden) return direct_node(reference.id);
+    const ProjectionIndex index = build_index();
+    return visible_node(index, reference);
+}
+
+std::optional<Intent> Interpreter::translate_operation(const ir::Operation& operation) {
     return std::visit(
         [this](const auto& value) -> std::optional<Intent> {
             using T = std::remove_cvref_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, operation::Create>) {
-                return std::visit(
-                    [this](const auto& create) -> std::optional<Intent> {
-                        using C = std::remove_cvref_t<decltype(create)>;
-                        const std::optional<NodeRef> parent = backend_ref(create.parent);
-                        if (!parent) return std::nullopt;
-                        if constexpr (std::is_same_v<C, operation::CreateRect>) {
-                            return Intent{Create{CreateRect{
-                                create.id, create.x, create.y, create.width, create.height,
-                                create.fill, *parent, create.parent_named}}};
-                        } else if constexpr (std::is_same_v<C, operation::CreateCircle>) {
-                            return Intent{Create{CreateCircle{
-                                create.id, create.cx, create.cy, create.r, create.fill, *parent,
-                                create.parent_named}}};
-                        } else if constexpr (std::is_same_v<C, operation::CreateEllipse>) {
-                            return Intent{Create{CreateEllipse{
-                                create.id, create.cx, create.cy, create.rx, create.ry, create.fill,
-                                *parent, create.parent_named}}};
-                        } else if constexpr (std::is_same_v<C, operation::CreateLine>) {
-                            return Intent{Create{CreateLine{
-                                create.id, create.x1, create.y1, create.x2, create.y2,
-                                create.stroke, *parent, create.parent_named}}};
-                        } else if constexpr (std::is_same_v<C, operation::CreatePolygon>) {
-                            return Intent{Create{CreatePolygon{
-                                create.id, create.points, create.fill, *parent,
-                                create.parent_named}}};
-                        } else if constexpr (std::is_same_v<C, operation::CreateText>) {
-                            return Intent{Create{CreateText{
-                                create.id, create.x, create.y, create.content, *parent,
-                                create.parent_named}}};
-                        } else {
-                            return Intent{Create{CreateGroup{
-                                create.id, *parent, create.parent_named}}};
-                        }
-                    },
-                    value);
-            } else if constexpr (std::is_same_v<T, operation::Delete>) {
+            if constexpr (std::is_same_v<T, ir::CreateNode>) {
+                const std::optional<NodeRef> parent = backend_ref(value.parent);
+                if (!parent) return std::nullopt;
+                constexpr std::string_view prefix = "svg:";
+                if (!value.type.starts_with(prefix) || value.type.size() == prefix.size()) {
+                    return std::nullopt;
+                }
+                return Intent{CreateNode{value.id,
+                                         value.type.substr(prefix.size()),
+                                         *parent, value.parent_named}};
+            } else if constexpr (std::is_same_v<T, ir::Delete>) {
                 const std::optional<NodeRef> node = backend_ref(value.node);
                 return node ? std::optional<Intent>{Intent{Delete{*node}}} : std::nullopt;
-            } else if constexpr (std::is_same_v<T, operation::Move>) {
+            } else if constexpr (std::is_same_v<T, ir::Move>) {
                 const std::optional<NodeRef> node = backend_ref(value.node);
                 if (!node) return std::nullopt;
                 const EditTarget target =
-                    value.target == operation::EditTarget::Transform
+                    value.target == ir::EditTarget::Transform
                         ? EditTarget::Transform
-                        : value.target == operation::EditTarget::Params ? EditTarget::Params
+                        : value.target == ir::EditTarget::Params ? EditTarget::Params
                                                                        : EditTarget::Default;
                 const EditScope scope =
-                    value.scope == operation::EditScope::Cascade
+                    value.scope == ir::EditScope::Cascade
                         ? EditScope::Cascade
-                        : value.scope == operation::EditScope::Restrict ? EditScope::Restrict
+                        : value.scope == ir::EditScope::Restrict ? EditScope::Restrict
                                                                        : EditScope::Default;
                 return Intent{Move{*node, value.dx, value.dy, target, scope}};
-            } else if constexpr (std::is_same_v<T, operation::ScaleBy>) {
+            } else if constexpr (std::is_same_v<T, ir::ScaleBy>) {
                 const std::optional<NodeRef> node = backend_ref(value.node);
                 if (!node) return std::nullopt;
                 const EditTarget target =
-                    value.target == operation::EditTarget::Transform
+                    value.target == ir::EditTarget::Transform
                         ? EditTarget::Transform
-                        : value.target == operation::EditTarget::Params ? EditTarget::Params
+                        : value.target == ir::EditTarget::Params ? EditTarget::Params
                                                                        : EditTarget::Default;
                 const EditScope scope =
-                    value.scope == operation::EditScope::Cascade
+                    value.scope == ir::EditScope::Cascade
                         ? EditScope::Cascade
-                        : value.scope == operation::EditScope::Restrict ? EditScope::Restrict
+                        : value.scope == ir::EditScope::Restrict ? EditScope::Restrict
                                                                        : EditScope::Default;
                 return Intent{ScaleBy{*node, value.factor, target, scope}};
-            } else if constexpr (std::is_same_v<T, operation::Group>) {
+            } else if constexpr (std::is_same_v<T, ir::Group>) {
                 std::vector<NodeRef> nodes;
-                for (const operation::EntityRef& node : value.nodes) {
+                for (const ir::EntityRef& node : value.nodes) {
                     const std::optional<NodeRef> backend = backend_ref(node);
                     if (!backend) return std::nullopt;
                     nodes.push_back(*backend);
                 }
                 return Intent{Group{value.id, std::move(nodes)}};
-            } else if constexpr (std::is_same_v<T, operation::Ungroup>) {
+            } else if constexpr (std::is_same_v<T, ir::Ungroup>) {
                 const std::optional<NodeRef> node = backend_ref(value.node);
                 return node ? std::optional<Intent>{Intent{Ungroup{*node}}} : std::nullopt;
-            } else if constexpr (std::is_same_v<T, operation::AddTo>) {
+            } else if constexpr (std::is_same_v<T, ir::AddTo>) {
                 const std::optional<NodeRef> parent = backend_ref(value.parent);
                 const std::optional<NodeRef> node = backend_ref(value.node);
                 if (!parent || !node) return std::nullopt;
                 return Intent{AddTo{*parent, *node}};
-            } else if constexpr (std::is_same_v<T, operation::Front>) {
+            } else if constexpr (std::is_same_v<T, ir::Front>) {
                 const std::optional<NodeRef> node = backend_ref(value.node);
                 return node ? std::optional<Intent>{Intent{Front{*node}}} : std::nullopt;
-            } else if constexpr (std::is_same_v<T, operation::Back>) {
+            } else if constexpr (std::is_same_v<T, ir::Back>) {
                 const std::optional<NodeRef> node = backend_ref(value.node);
                 return node ? std::optional<Intent>{Intent{Back{*node}}} : std::nullopt;
-            } else if constexpr (std::is_same_v<T, operation::SetProperty>) {
+            } else if constexpr (std::is_same_v<T, ir::SetProperty>) {
                 return std::nullopt;
-            } else if constexpr (std::is_same_v<T, operation::Undo>) {
+            } else if constexpr (std::is_same_v<T, ir::Undo>) {
                 return Intent{Undo{}};
-            } else if constexpr (std::is_same_v<T, operation::Redo>) {
+            } else if constexpr (std::is_same_v<T, ir::Redo>) {
                 return Intent{Redo{}};
-            } else if constexpr (std::is_same_v<T, operation::Checkout>) {
+            } else if constexpr (std::is_same_v<T, ir::Checkout>) {
                 return Intent{Checkout{value.commit, value.limit}};
-            } else if constexpr (std::is_same_v<T, operation::SetCanvas>) {
+            } else if constexpr (std::is_same_v<T, ir::SetCanvas>) {
                 return Intent{SetCanvas{value.width, value.height}};
-            } else if constexpr (std::is_same_v<T, operation::Init>) {
+            } else if constexpr (std::is_same_v<T, ir::Init>) {
                 return Intent{Init{value.width, value.height}};
-            } else if constexpr (std::is_same_v<T, operation::ShowTree>) {
-                const std::optional<NodeRef> node = backend_ref(value.node);
-                return node ? std::optional<Intent>{Intent{ShowTree{*node}}} : std::nullopt;
-            } else if constexpr (std::is_same_v<T, operation::Show>) {
+            } else if constexpr (std::is_same_v<T, ir::Show>) {
                 const std::optional<NodeRef> node = backend_ref(value.node);
                 return node ? std::optional<Intent>{Intent{Show{*node}}} : std::nullopt;
-            } else if constexpr (std::is_same_v<T, operation::ShowHistory>) {
+            } else if constexpr (std::is_same_v<T, ir::ShowChildren>) {
+                const std::optional<NodeRef> node = backend_ref(value.node);
+                return node ? std::optional<Intent>{Intent{ShowChildren{*node}}}
+                            : std::nullopt;
+            } else if constexpr (std::is_same_v<T, ir::HasChanged>) {
+                const std::optional<NodeRef> node = backend_ref(value.node);
+                return node ? std::optional<Intent>{Intent{HasChanged{*node}}}
+                            : std::nullopt;
+            } else if constexpr (std::is_same_v<T, ir::ShowHistory>) {
                 return Intent{ShowHistory{value.limit}};
-            } else if constexpr (std::is_same_v<T, operation::Zoom>) {
-                return Intent{Zoom{value.factor}};
-            } else if constexpr (std::is_same_v<T, operation::Read>) {
+            } else if constexpr (std::is_same_v<T, ir::Read>) {
                 return Intent{Read{value.path}};
-            } else if constexpr (std::is_same_v<T, operation::Save>) {
+            } else if constexpr (std::is_same_v<T, ir::Save>) {
                 return Intent{Save{value.path}};
+            } else if constexpr (std::is_same_v<T, ir::ListDirectory>) {
+                return Intent{ListDirectory{}};
             } else {
                 return std::nullopt;
             }
@@ -759,275 +725,515 @@ std::optional<Intent> Interpreter::translate_operation(const operation::Operatio
         operation);
 }
 
-Result Interpreter::dispatch(const operation::Operation& operation) {
-    if (const auto* property = std::get_if<operation::SetProperty>(&operation)) {
-        return dispatch_property(*property);
+Result Interpreter::dispatch(const ir::Operation& operation) {
+    if (ir::operation_level(operation) == ir::Level::File ||
+        std::holds_alternative<ir::Undo>(operation) ||
+        std::holds_alternative<ir::Redo>(operation) ||
+        std::holds_alternative<ir::Checkout>(operation)) {
+        const std::optional<Intent> intent = translate_operation(operation);
+        if (!intent) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{"", "invalid-operation",
+                                      "operation could not be translated to backend work"}};
+        }
+        return from_backend(planner_.dispatch(*intent));
     }
 
-    if (const auto* extension = std::get_if<operation::ExtensionOperation>(&operation)) {
-        const auto registration =
-            std::find_if(operations_.begin(), operations_.end(),
-                         [&](const OperationRegistration& candidate) {
-                             return candidate.type_id == extension->type && candidate.extension &&
-                                    candidate.extension->phrase == extension->name;
-                         });
-        if (registration == operations_.end()) {
-            return Result{ir::ResultKind::Unknown,
-                          ir::Failure{extension->type, "unknown-operation",
-                                      "unknown plugin operation: " + extension->name}};
+    if (planner_.transaction_open()) {
+        FlowSession flow{*this, ir::operation_access(operation) != ir::Access::Read};
+        return dispatch_in_transaction(operation, flow);
+    }
+
+    if (ir::operation_access(operation) == ir::Access::Read) {
+        return execute_read(operation);
+    }
+
+    if (!planner_.has_document()) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "no-document",
+                                  "no document. use 'init' or 'read' first"}};
+    }
+
+    planner_.begin_transaction();
+    FlowSession flow{*this, true};
+    Result result{ir::ResultKind::Unknown,
+                  ir::Failure{"", "internal", "operation did not run"}};
+    try {
+        result = dispatch_in_transaction(operation, flow);
+    } catch (const std::exception& error) {
+        planner_.rollback_transaction();
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "exception", error.what()}};
+    } catch (...) {
+        planner_.rollback_transaction();
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "exception", "operation failed"}};
+    }
+    if (!result.ok() || flow.writes == 0) {
+        planner_.rollback_transaction();
+        return result;
+    }
+
+    ir::Report report;
+    if (const auto* value = std::get_if<ir::Report>(&result.result)) {
+        report = *value;
+    }
+    std::string summary = report.summary;
+    if (summary.empty()) summary = report.operation;
+    if (summary.empty()) summary = "operation changes";
+
+    try {
+        if (flow.only_event) {
+            planner_.commit_transaction(*flow.only_event, flow.steps);
+        } else {
+            planner_.commit_transaction(
+                event::PluginTransaction{summary, flow.steps}, flow.steps);
         }
-        Session session{*this};
-        try {
-            return dispatch_plugin_result(
-                registration->extension->translate(*extension, session));
-        } catch (const std::exception& error) {
+    } catch (const std::exception& error) {
+        planner_.rollback_transaction();
+        return Result{ir::ResultKind::Change,
+                      ir::Failure{"", "commit", error.what()}};
+    }
+    return result;
+}
+
+Result Interpreter::query(const ir::Operation& operation) {
+    if (ir::operation_access(operation) != ir::Access::Read) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "not-a-query", "the operation writes the document"}};
+    }
+    return dispatch(operation);
+}
+
+Result Interpreter::dispatch_in_transaction(const ir::Operation& operation,
+                                            FlowSession& flow) {
+    flow.steps += 1;
+    if (ir::operation_level(operation) == ir::Level::File) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "nested-file-operation",
+                                  "file operations cannot run inside a tree transaction"}};
+    }
+    if (std::holds_alternative<ir::Undo>(operation) ||
+        std::holds_alternative<ir::Redo>(operation) ||
+        std::holds_alternative<ir::Checkout>(operation)) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "nested-history-operation",
+                                  "history operations cannot run inside a tree transaction"}};
+    }
+
+    const ir::OperationKind kind = ir::operation_kind(operation);
+    if (kind == ir::OperationKind::ShowNode ||
+        kind == ir::OperationKind::HasChanged ||
+        kind == ir::OperationKind::Brief ||
+        kind == ir::OperationKind::ReadProperty ||
+        kind == ir::OperationKind::WriteProperty ||
+        kind == ir::OperationKind::CreateNode) {
+        return dispatch_primitive(operation, flow);
+    }
+    return dispatch_typed(operation, flow);
+}
+
+Result Interpreter::dispatch_typed(const ir::Operation& operation,
+                                   FlowSession& flow) {
+    std::optional<ir::Entity> target;
+    std::optional<ir::Entity> parent;
+    ir::TypeId target_type;
+    ir::EntityRef target_ref;
+    if (const auto* group = std::get_if<ir::Group>(&operation)) {
+        const ProjectionIndex index = build_index();
+        for (const ir::EntityRef& node : group->nodes) {
+            if (!visible_node(index, node)) {
+                return Result{ir::ResultKind::Unknown,
+                              ir::Failure{"", "missing-entity",
+                                          "no such shape: " +
+                                              quote_if_needed(node.id)}};
+            }
+        }
+        target_type = "svg:g";
+    } else {
+        if (const auto* add = std::get_if<ir::AddTo>(&operation)) {
+            target_ref = add->parent;
+        } else {
+            std::visit(
+                [&target_ref](const auto& value) {
+                    if constexpr (requires { value.node; }) {
+                        target_ref = value.node;
+                    }
+                },
+                operation);
+        }
+        const std::optional<Id> anchor = resolve_entity(target_ref);
+        if (!anchor) {
             return Result{ir::ResultKind::Unknown,
-                          ir::Failure{registration->plugin_id, "exception", error.what()}};
-        } catch (...) {
+                          ir::Failure{"", "missing-entity",
+                                      "no such shape: " +
+                                          quote_if_needed(target_ref.id)}};
+        }
+        target = entity_for(*anchor);
+        if (!target) {
             return Result{ir::ResultKind::Unknown,
-                          ir::Failure{registration->plugin_id, "exception",
-                                      "operation translation failed"}};
+                          ir::Failure{"", "missing-entity",
+                                      "no such shape: " +
+                                          quote_if_needed(target_ref.id)}};
+        }
+        parent = parent_entity(build_index(), *anchor);
+        if (const auto* add = std::get_if<ir::AddTo>(&operation)) {
+            if (!visible_node(build_index(), add->node)) {
+                return Result{ir::ResultKind::Unknown,
+                              ir::Failure{"", "missing-entity",
+                                          "no such shape: " +
+                                              quote_if_needed(add->node.id)}};
+            }
+        }
+        target_type = target->type;
+        if (target->id.empty()) {
+            target->id = target_ref.id.empty() ? std::string{"svg"}
+                                               : target_ref.id;
         }
     }
 
+    const auto located = handlers_by_type_.find(target_type);
+    if (located == handlers_by_type_.end()) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{target_type, "unsupported-operation",
+                                  "no operation plugin for type " + target_type}};
+    }
+    const TypeHandlers& handlers = located->second;
+    const ir::OperationKind kind = ir::operation_kind(operation);
+    const auto found = handlers.operations.find(kind);
+    if (found == handlers.operations.end()) {
+        return Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{handlers.plugin_id, "unsupported-operation",
+                        "type " + target_type + " does not support " +
+                            std::string{operation_name(kind)}}};
+    }
+
+    IntentSession intents{*this, flow};
+    try {
+        Result result = found->second(kind, operation,
+                                      TargetContext{target_type, target, parent},
+                                      intents);
+        if (intents.has_failure()) return intents.failure();
+        return result;
+    } catch (const std::exception& error) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{handlers.plugin_id, "exception", error.what()}};
+    } catch (...) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{handlers.plugin_id, "exception",
+                                  "operation translation failed"}};
+    }
+}
+
+Result Interpreter::dispatch_primitive(const ir::Operation& operation,
+                                       FlowSession& flow) {
+    if (const auto* show = std::get_if<ir::Show>(&operation)) {
+        if (!planner_.has_document()) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{"", "no-document",
+                                      "no document. use 'init' or 'read' first"}};
+        }
+        const std::optional<Id> node =
+            show->raw ? resolve_raw_entity(show->node)
+                      : resolve_entity(show->node, flow.allow_hidden());
+        if (!node) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{"", "missing-entity",
+                                      "no such shape: " +
+                                          quote_if_needed(show->node.id)}};
+        }
+        const std::optional<NodeView> shown = backend_node(*node);
+        if (!shown) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{"", "internal",
+                                      "backend did not return the shown node"}};
+        }
+        return Result{
+            ir::ResultKind::View,
+            ir::View{show->raw ? project_raw_show(shown->node)
+                               : project_show(shown->node)}};
+    }
+    if (const auto* brief = std::get_if<ir::Brief>(&operation)) {
+        if (!planner_.has_document()) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{"", "no-document",
+                                      "no document. use 'init' or 'read' first"}};
+        }
+        const std::optional<Id> node =
+            brief->raw ? resolve_raw_entity(brief->node)
+                       : resolve_entity(brief->node, flow.allow_hidden());
+        if (!node) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{"", "missing-entity",
+                                      "no such shape: " +
+                                          quote_if_needed(brief->node.id)}};
+        }
+        return Result{
+            ir::ResultKind::View,
+            ir::View{ir::BriefView{
+                brief->node, project_brief(*node, brief->raw)}}};
+    }
+    if (const auto* read = std::get_if<ir::ReadProperty>(&operation)) {
+        return dispatch_primitive_property(read->property, flow);
+    }
+    if (const auto* write = std::get_if<ir::WriteProperty>(&operation)) {
+        return dispatch_write_property(*write, flow);
+    }
+
+    return dispatch_core(operation, flow);
+}
+
+Result Interpreter::dispatch_core(const ir::Operation& operation,
+                                  FlowSession& flow) {
     const std::optional<Intent> intent = translate_operation(operation);
     if (!intent) {
         return Result{ir::ResultKind::Unknown,
                       ir::Failure{"", "invalid-operation",
                                   "operation could not be translated to backend work"}};
     }
-    return dispatch_intent(*intent);
+    return dispatch_intent(*intent, flow,
+                           ir::operation_access(operation) != ir::Access::Read,
+                           flow.allow_hidden());
 }
 
-Result Interpreter::dispatch_property(const operation::SetProperty& property) {
-    const ProjectionIndex visibility = build_index();
-    const std::optional<Id> anchor = visible_node(visibility, property.node);
-    if (!anchor) {
-        return Result{ir::ResultKind::Unknown,
-                      ir::Failure{"", "missing-entity",
-                                  "no such shape: " + quote_if_needed(property.node.id)}};
+Result Interpreter::execute_read(const ir::Operation& operation) {
+    if (const auto* show = std::get_if<ir::Show>(&operation)) {
+        if (!planner_.has_document()) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{"", "no-document",
+                                      "no document. use 'init' or 'read' first"}};
+        }
+        const std::optional<Id> node =
+            show->raw ? resolve_raw_entity(show->node)
+                      : resolve_entity(show->node);
+        if (!node) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{"", "missing-entity",
+                                      "no such shape: " +
+                                          quote_if_needed(show->node.id)}};
+        }
+        const std::optional<NodeView> shown = backend_node(*node);
+        if (!shown) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{"", "internal",
+                                      "backend did not return the shown node"}};
+        }
+        return Result{
+            ir::ResultKind::View,
+            ir::View{show->raw ? project_raw_show(shown->node)
+                               : project_show(shown->node)}};
     }
-    const std::optional<ir::Entity> target = entity_for(*anchor);
-    if (!target) {
-        return Result{ir::ResultKind::Unknown,
-                      ir::Failure{"", "missing-entity",
-                                  "no such shape: " + quote_if_needed(property.node.id)}};
+    if (const auto* brief = std::get_if<ir::Brief>(&operation)) {
+        if (!planner_.has_document()) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{"", "no-document",
+                                      "no document. use 'init' or 'read' first"}};
+        }
+        const std::optional<Id> node =
+            brief->raw ? resolve_raw_entity(brief->node)
+                       : resolve_entity(brief->node);
+        if (!node) {
+            return Result{ir::ResultKind::Unknown,
+                          ir::Failure{"", "missing-entity",
+                                      "no such shape: " +
+                                          quote_if_needed(brief->node.id)}};
+        }
+        return Result{
+            ir::ResultKind::View,
+            ir::View{ir::BriefView{
+                brief->node, project_brief(*node, brief->raw)}}};
     }
+    if (const auto* property = std::get_if<ir::ReadProperty>(&operation)) {
+        return dispatch_read_property(property->property);
+    }
+    const std::optional<Intent> intent = translate_operation(operation);
+    if (!intent) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "invalid-operation",
+                                  "operation is not a read operation"}};
+    }
+    if (const auto* children = std::get_if<ir::ShowChildren>(&operation)) {
+        const Outcome outcome = planner_.dispatch(*intent);
+        if (!outcome.ok()) return from_backend(outcome);
+        return Result{
+            ir::ResultKind::View,
+            ir::View{children->raw
+                         ? project_raw_children(
+                               std::get<ChildrenView>(outcome.view()).parent)
+                         : project_children(
+                               std::get<ChildrenView>(outcome.view()).parent)}};
+    }
+    return from_backend(planner_.dispatch(*intent));
+}
 
-    Session session{*this};
-    for (const OperationRegistration& registration : operations_) {
-        if (registration.type_id != target->type || registration.set_property == nullptr) {
-            continue;
-        }
-        try {
-            const PluginResult result = registration.set_property(property, session, *anchor);
-            if (result.disposition == Disposition::Pass) continue;
-            return dispatch_plugin_result(result);
-        } catch (const std::exception& error) {
-            return Result{ir::ResultKind::Unknown,
-                          ir::Failure{registration.plugin_id, "exception", error.what()}};
-        } catch (...) {
-            return Result{ir::ResultKind::Unknown,
-                          ir::Failure{registration.plugin_id, "exception",
-                                      "plugin property translation failed"}};
-        }
-    }
-    const std::optional<NodeRef> node = backend_ref(property.node);
+CommandResult Interpreter::invoke_command(UserCommandHandler handler,
+                                          ParsedCommandView command) {
+    return std::visit(
+        [this, command](const auto& callback) -> CommandResult {
+            using T = std::remove_cvref_t<decltype(callback)>;
+            try {
+                if constexpr (std::is_same_v<T, UserReadFn>) {
+                    ReadSession flow{*this};
+                    return callback(command, flow);
+                } else if constexpr (std::is_same_v<T, UserOneShotFn>) {
+                    const std::expected<ir::Operation, ir::Failure> operation =
+                        callback(command);
+                    if (!operation) {
+                        return ir::Result{operation.error().kind,
+                                          ir::Failure{operation.error()}};
+                    }
+                    return dispatch(*operation);
+                } else {
+                    if (planner_.transaction_open()) {
+                        return ir::Result{
+                            ir::ResultKind::Unknown,
+                            ir::Failure{"", "nested-command",
+                                        "a write command cannot start a transaction"}};
+                    }
+                    if (!planner_.has_document()) {
+                        return ir::Result{
+                            ir::ResultKind::Unknown,
+                            ir::Failure{"", "no-document",
+                                        "no document. use 'init' or 'read' first"}};
+                    }
+
+                    planner_.begin_transaction();
+                    FlowSession flow{*this, true, true};
+                    CommandResult result = callback(command, flow);
+                    const auto* value = std::get_if<ir::Result>(&result);
+                    if ((value != nullptr && !value->ok()) || flow.writes == 0) {
+                        planner_.rollback_transaction();
+                        return result;
+                    }
+
+                    std::string summary = "command changes";
+                    if (value != nullptr) {
+                        if (const auto* report =
+                                std::get_if<ir::Report>(&value->result)) {
+                            if (!report->summary.empty()) summary = report->summary;
+                            else if (!report->operation.empty()) {
+                                summary = report->operation;
+                            }
+                        }
+                    }
+                    try {
+                        if (flow.only_event) {
+                            planner_.commit_transaction(*flow.only_event,
+                                                        flow.steps);
+                        } else {
+                            planner_.commit_transaction(
+                                event::PluginTransaction{summary, flow.steps},
+                                flow.steps);
+                        }
+                    } catch (const std::exception& error) {
+                        planner_.rollback_transaction();
+                        return ir::Result{
+                            ir::ResultKind::Change,
+                            ir::Failure{"", "commit", error.what()}};
+                    }
+                    return result;
+                }
+            } catch (const std::exception& error) {
+                if (planner_.transaction_open()) {
+                    planner_.rollback_transaction();
+                }
+                return ir::Result{
+                    ir::ResultKind::Unknown,
+                    ir::Failure{"", "exception", error.what()}};
+            } catch (...) {
+                if (planner_.transaction_open()) {
+                    planner_.rollback_transaction();
+                }
+                return ir::Result{
+                    ir::ResultKind::Unknown,
+                    ir::Failure{"", "exception", "command failed"}};
+            }
+        },
+        handler);
+}
+
+bool Interpreter::has_operation_handler(ir::TypeId type,
+                                        ir::OperationKind kind) const {
+    const auto found = handlers_by_type_.find(type);
+    return found != handlers_by_type_.end() &&
+           found->second.operations.contains(kind);
+}
+
+Result Interpreter::dispatch_primitive_property(const ir::PropertyRef& property,
+                                                FlowSession& flow) {
+    const std::optional<Id> node =
+        flow.allow_hidden()
+            ? direct_node(property.node)
+            : visible_node(build_index(), ir::EntityRef::named(property.node));
     if (!node) {
         return Result{ir::ResultKind::Unknown,
                       ir::Failure{"", "missing-entity",
-                                  "no such shape: " + quote_if_needed(property.node.id)}};
+                                  "no such shape: " + quote_if_needed(property.node)}};
     }
-    const std::expected<Intent, ir::Failure> intent =
-        translate_core_property(property, *node);
-    if (!intent) return Result{ir::ResultKind::Change, intent.error()};
-    return dispatch_intent(*intent);
+    return Result{ir::ResultKind::View,
+                  ir::View{ir::PropertyView{
+                      property, standard_property(*node, property.name)}}};
 }
 
-std::expected<Intent, ir::Failure> Interpreter::translate_core_property(
-    const operation::SetProperty& property, const NodeRef& node) const {
-    const auto invalid = [&](std::string_view expected) {
-        return ir::Failure{
-            ir::ResultKind::Change, "", "invalid-value",
-            "cannot read '" + property.value + "' as " + property.name + ": " +
-                std::string{expected}};
-    };
-
-    if (property.name == "x" || property.name == "y" || property.name == "w" ||
-        property.name == "h" || property.name == "cx" || property.name == "cy" ||
-        property.name == "r" || property.name == "rx" || property.name == "ry" ||
-        property.name == "x1" || property.name == "y1" || property.name == "x2" ||
-        property.name == "y2" || property.name == "dx" || property.name == "dy" ||
-        property.name == "stroke-width" || property.name == "width" ||
-        property.name == "height" || property.name == "startOffset" ||
-        property.name == "font-size") {
-        const std::optional<LengthPercentage> value =
-            operation::parse_length(property.value);
-        if (!value) {
-            return std::unexpected(
-                invalid("a finite number with an SVG unit or a percentage"));
-        }
-        if (property.name == "x") return Intent{Set{SetX{node, *value}}};
-        if (property.name == "y") return Intent{Set{SetY{node, *value}}};
-        if (property.name == "w") return Intent{Set{SetW{node, *value}}};
-        if (property.name == "h") return Intent{Set{SetH{node, *value}}};
-        if (property.name == "cx") return Intent{Set{SetCx{node, *value}}};
-        if (property.name == "cy") return Intent{Set{SetCy{node, *value}}};
-        if (property.name == "r") return Intent{Set{SetR{node, *value}}};
-        if (property.name == "rx") return Intent{Set{SetRx{node, *value}}};
-        if (property.name == "ry") return Intent{Set{SetRy{node, *value}}};
-        if (property.name == "x1") return Intent{Set{SetX1{node, *value}}};
-        if (property.name == "y1") return Intent{Set{SetY1{node, *value}}};
-        if (property.name == "x2") return Intent{Set{SetX2{node, *value}}};
-        if (property.name == "y2") return Intent{Set{SetY2{node, *value}}};
-        if (property.name == "dx") return Intent{Set{SetDx{node, *value}}};
-        if (property.name == "dy") return Intent{Set{SetDy{node, *value}}};
-        if (property.name == "stroke-width") {
-            return Intent{Set{SetStrokeWidth{node, *value}}};
-        }
-        if (property.name == "width") return Intent{Set{SetWidth{node, *value}}};
-        if (property.name == "height") return Intent{Set{SetHeight{node, *value}}};
-        if (property.name == "startOffset") {
-            return Intent{Set{SetStartOffset{node, *value}}};
-        }
-        return Intent{Set{SetFontSize{node, *value}}};
-    }
-
-    if (property.name == "xmlns") return Intent{Set{SetXmlns{node, property.value}}};
-    if (property.name == "class") return Intent{Set{SetClass{node, property.value}}};
-    if (property.name == "href") return Intent{Set{SetHref{node, property.value}}};
-    if (property.name == "text") return Intent{Set{SetText{node, property.value}}};
-    if (property.name == "content" || property.name == "label") {
-        return Intent{Set{SetContent{node, property.value}}};
-    }
-
-    if (property.name == "fill" || property.name == "stroke") {
-        const std::optional<Color> value = operation::parse_color(property.value);
-        if (!value) {
-            return std::unexpected(
-                invalid("#rgb, #rrggbb, rgb(r,g,b), a named colour, none or currentColor"));
-        }
-        if (property.name == "fill") {
-            return Intent{Set{SetFill{node, Paint{*value}}}};
-        }
-        return Intent{Set{SetStroke{node, Paint{*value}}}};
-    }
-
-    if (property.name == "opacity") {
-        const std::optional<float> value = operation::parse_number(property.value);
-        if (!value) return std::unexpected(invalid("a finite number"));
-        return Intent{Set{SetOpacity{node, *value}}};
-    }
-
-    if (property.name == "transform") {
-        if (property.value == "none") {
-            return Intent{Set{SetTransform{node, Transform{}}}};
-        }
-        const std::optional<Transform> value =
-            operation::parse_transform(property.value);
-        if (!value) return std::unexpected(invalid("an SVG transform list or none"));
-        return Intent{Set{SetTransform{node, *value}}};
-    }
-
-    if (property.name == "viewBox") {
-        const std::optional<Container::ViewBox> value =
-            operation::parse_view_box(property.value);
-        if (!value) {
-            return std::unexpected(ir::Failure{
-                ir::ResultKind::Change, "", "invalid-value",
-                "cannot read '" + property.value +
-                    "' as a viewBox: four finite numbers, with a non-negative width and height"});
-        }
-        return Intent{Set{SetViewBox{node, *value}}};
-    }
-
-    if (property.name == "text-anchor") {
-        const std::optional<Text::Anchor> value =
-            operation::parse_text_anchor(property.value);
-        if (!value) return std::unexpected(invalid("start, middle or end"));
-        return Intent{Set{SetTextAnchor{node, *value}}};
-    }
-
-    if (property.name == "points") {
-        const std::optional<std::vector<Shape::Point>> value =
-            operation::parse_points(property.value);
-        if (!value) {
-            return std::unexpected(ir::Failure{
-                ir::ResultKind::Change, "", "invalid-value",
-                "a polygon needs at least three coordinate pairs"});
-        }
-        return Intent{Set{SetPoints{node, *value}}};
-    }
-
-    return std::unexpected(ir::Failure{
-        ir::ResultKind::Change, "", "unknown-attribute",
-        "unknown attribute: " + quote_if_needed(property.name)});
-}
-
-Result Interpreter::dispatch_plugin_result(const PluginResult& result) {
-    if (result.disposition == Disposition::Pass) {
+Result Interpreter::dispatch_write_property(const ir::WriteProperty& property,
+                                            FlowSession& flow) {
+    const std::optional<Id> node =
+        flow.allow_hidden()
+            ? direct_node(property.property.node)
+            : visible_node(build_index(),
+                           ir::EntityRef::named(property.property.node));
+    if (!node) {
         return Result{ir::ResultKind::Unknown,
-                      ir::Failure{"", "pass-without-translation",
-                                  "operation plugin passed an extension operation"}};
+                      ir::Failure{"", "missing-entity",
+                                  "no such shape: " +
+                                      quote_if_needed(property.property.node)}};
     }
-    if (result.disposition == Disposition::Refuse) {
-        ir::Failure failure = result.failure;
-        failure.kind = ir::ResultKind::Change;
-        return Result{failure.kind, std::move(failure)};
-    }
-    if (result.disposition == Disposition::Report) {
-        return Result{result.report.kind, result.report};
-    }
-    Session session{*this};
-    return from_backend(session.apply_backend(result.edits, result.summary));
+    return dispatch_intent(
+        Intent{SetField{NodeRef{HandleRef{*node}}, property.property.name,
+                        field_value(property.value)}},
+        flow, true, flow.allow_hidden());
 }
 
-Result Interpreter::dispatch_intent(const Intent& intent) {
-    const ProjectionIndex visibility = build_index();
-    for (const NodeRef& reference : all_refs(intent)) {
-        if (!std::holds_alternative<SvgIdRef>(reference)) continue;
-        const std::string& id = std::get<SvgIdRef>(reference).name;
-        for (const IndexedEntity& entry : visibility.nodes) {
-            if (entry.hidden && entry.entity.id == id) {
-                return Result{ir::ResultKind::Unknown,
-                              ir::Failure{"", "missing-entity",
-                                          "no such shape: " + quote_if_needed(id)}};
+std::optional<ir::Entity> Interpreter::target_entity(const ir::EntityRef& reference,
+                                                     bool include_hidden) {
+    const std::optional<Id> anchor = resolve_entity(reference, include_hidden);
+    if (!anchor) return std::nullopt;
+    return entity_for(*anchor);
+}
+
+Result Interpreter::dispatch_intent(const Intent& intent, FlowSession& flow,
+                                    bool counts_as_write, bool allow_hidden) {
+    if (!allow_hidden) {
+        const ProjectionIndex visibility = build_index();
+        for (const NodeRef& reference : all_refs(intent)) {
+            if (!std::holds_alternative<SvgIdRef>(reference)) continue;
+            const std::string& id = std::get<SvgIdRef>(reference).name;
+            for (const IndexedEntity& entry : visibility.nodes) {
+                if (entry.hidden && entry.entity.id == id) {
+                    return Result{ir::ResultKind::Unknown,
+                                  ir::Failure{"", "missing-entity",
+                                              "no such shape: " + quote_if_needed(id)}};
+                }
             }
         }
     }
 
-    const std::optional<NodeRef> target = primary_target(intent);
-    std::optional<Id> anchor;
-    std::optional<ir::Entity> target_entity;
-    if (target) {
-        anchor = visible_node(visibility, operation::EntityRef{
-                                              std::holds_alternative<SvgIdRef>(*target)
-                                                  ? std::get<SvgIdRef>(*target).name
-                                                  : std::string{}});
-        if (anchor) target_entity = entity_for(*anchor);
+    const Outcome outcome = planner_.dispatch_staged(intent);
+    if (!outcome.ok() || !counts_as_write || !flow.writable()) {
+        return from_backend(outcome);
     }
-
-    Session session{*this};
-    if (target_entity && anchor) {
-        for (const OperationRegistration& registration : operations_) {
-            if (registration.intercept == nullptr || registration.type_id != target_entity->type) {
-                continue;
-            }
-            try {
-                const PluginResult result = registration.intercept(intent, session, *anchor);
-                if (result.disposition == Disposition::Pass) continue;
-                return dispatch_plugin_result(result);
-            } catch (const std::exception& error) {
-                return Result{ir::ResultKind::Unknown,
-                              ir::Failure{registration.plugin_id, "exception", error.what()}};
-            } catch (...) {
-                return Result{ir::ResultKind::Unknown,
-                              ir::Failure{registration.plugin_id, "exception",
-                                          "interpreter failed"}};
+    flow.writes += 1;
+    if (const auto* event = std::get_if<Event>(&outcome.result)) {
+        if (std::optional<event::EditEvent> edit = edit_event_of(*event)) {
+            if (flow.writes > 1) {
+                flow.only_event.reset();
+            } else {
+                flow.only_event = std::move(*edit);
             }
         }
     }
-    return from_backend(planner_.dispatch(intent));
+    return from_backend(outcome);
 }
 
 Result Interpreter::from_backend(const Outcome& outcome) {
@@ -1046,10 +1252,9 @@ Result Interpreter::from_backend(const Outcome& outcome) {
     }
 
     const View& view = outcome.view();
-    if (std::holds_alternative<TreeView>(view)) {
-        const TreeView& tree = std::get<TreeView>(view);
-        if (tree.rows.empty()) return Result{kind, project_tree()};
-        return Result{kind, project_tree(tree.rows.front().node)};
+    if (std::holds_alternative<ChildrenView>(view)) {
+        return Result{kind,
+                      ir::View{project_children(std::get<ChildrenView>(view).parent)}};
     }
     if (std::holds_alternative<NodeView>(view)) {
         return Result{kind, project_show(std::get<NodeView>(view).node)};
@@ -1057,11 +1262,36 @@ Result Interpreter::from_backend(const Outcome& outcome) {
     if (std::holds_alternative<HistoryView>(view)) {
         return Result{kind, translate_history(std::get<HistoryView>(view))};
     }
-    if (std::holds_alternative<ZoomView>(view)) {
-        return Result{kind, ir::ZoomView{std::get<ZoomView>(view).factor}};
+    if (std::holds_alternative<ChangeView>(view)) {
+        const ChangeView& change = std::get<ChangeView>(view);
+        const ir::EntityRef node = std::visit(
+            [](const NodeRef& reference) -> ir::EntityRef {
+                if (std::holds_alternative<RootRef>(reference)) {
+                    return ir::EntityRef::root();
+                }
+                if (const auto* id = std::get_if<SvgIdRef>(&reference)) {
+                    return ir::EntityRef::named(id->name);
+                }
+                return ir::EntityRef::named(
+                    "#" + std::to_string(std::get<HandleRef>(reference).id));
+            },
+            change.node);
+        return Result{kind, ir::View{ir::ChangeView{node, change.changed}}};
     }
-    if (std::holds_alternative<PluginText>(view)) {
-        return Result{kind, ir::TextValue{std::get<PluginText>(view).text}};
+    if (std::holds_alternative<DirectoryView>(view)) {
+        const DirectoryView& directory = std::get<DirectoryView>(view);
+        ir::DirectoryView projected{directory.path, {}};
+        projected.entries.reserve(directory.entries.size());
+        for (const DirectoryEntryView& entry : directory.entries) {
+            ir::DirectoryKind entry_kind = ir::DirectoryKind::Other;
+            if (entry.kind == DirectoryEntryKind::Directory) {
+                entry_kind = ir::DirectoryKind::Directory;
+            } else if (entry.kind == DirectoryEntryKind::File) {
+                entry_kind = ir::DirectoryKind::File;
+            }
+            projected.entries.push_back(ir::DirectoryEntry{entry.name, entry_kind});
+        }
+        return Result{kind, ir::View{std::move(projected)}};
     }
     return Result{kind, ir::Failure{"", "internal", "unexpected backend view"}};
 }
@@ -1115,7 +1345,7 @@ ir::Failure Interpreter::translate_refusal(const Refusal& refusal, ResultKind ki
 }
 
 ir::Entity Interpreter::standard_projection(Id node) {
-    const std::optional<Node> payload = document_.node(node);
+    const std::optional<Node> payload = planner_.node(node);
     if (!payload) return {};
     if (!std::holds_alternative<SVGNode>(*payload)) {
         ir::Entity entity;
@@ -1128,8 +1358,8 @@ ir::Entity Interpreter::standard_projection(Id node) {
     const SVGNode& element = std::get<SVGNode>(*payload);
     ir::Entity entity;
     entity.id = element.identity_attr.id;
-    entity.transform = document_.transform(node);
-    entity.text = text_of(document_, node);
+    entity.transform = planner_.transform(node);
+    entity.text = text_of(planner_, node);
     if (!element.identity_attr.class_.empty()) {
         entity.properties.push_back(ir::Property{"class", element.identity_attr.class_});
     }
@@ -1162,8 +1392,7 @@ ir::Entity Interpreter::standard_projection(Id node) {
                     add_length(properties, "x2", specific.x2);
                     add_length(properties, "y2", specific.y2);
                 } else {
-                    properties.push_back(
-                        ir::Property{"points", points_text(specific.points, false)});
+                    properties.push_back(ir::Property{"points", specific.points});
                 }
             },
             shape.specific);
@@ -1172,20 +1401,21 @@ ir::Entity Interpreter::standard_projection(Id node) {
         entity.display_name = std::string{std::visit(
             [](const auto& specific) { return element_name(specific); }, container.specific)};
         entity.type = "svg:" + entity.display_name;
-        if (std::holds_alternative<Container::Group>(container.specific)) {
-            const std::string& data_kind =
-                std::get<Container::Group>(container.specific).data_kind;
-            if (!data_kind.empty()) {
-                entity.properties.push_back(ir::Property{"data-kind", data_kind});
-            }
-        } else if (std::holds_alternative<Container::SVG>(container.specific)) {
+        if (std::holds_alternative<Container::SVG>(container.specific)) {
             const Container::SVG& canvas = std::get<Container::SVG>(container.specific);
             if (!canvas.xmlns.empty() && canvas.xmlns != Container::SVG::default_xmlns) {
                 entity.properties.push_back(ir::Property{"xmlns", canvas.xmlns});
             }
-            entity.properties.push_back(ir::Property{"", "(" + canvas_size(canvas) + ")"});
+            if (const std::optional<LengthPercentage> width =
+                    present_length_percentage(canvas.width)) {
+                entity.properties.push_back(ir::Property{"width", *width});
+            }
+            if (const std::optional<LengthPercentage> height =
+                    present_length_percentage(canvas.height)) {
+                entity.properties.push_back(ir::Property{"height", *height});
+            }
             if (canvas.view_box) {
-                entity.properties.push_back(ir::Property{"viewBox", to_text(*canvas.view_box)});
+                entity.properties.push_back(ir::Property{"viewBox", *canvas.view_box});
             }
         }
     } else {
@@ -1193,16 +1423,12 @@ ir::Entity Interpreter::standard_projection(Id node) {
         entity.display_name = std::string{std::visit(
             [](const auto& specific) { return element_name(specific); }, text.specific)};
         entity.type = "svg:" + entity.display_name;
-        const std::optional<LengthPercentage> x =
-            present_length_percentage(text.common.x);
-        const std::optional<LengthPercentage> y =
-            present_length_percentage(text.common.y);
-        if (x && y) {
-            entity.properties.push_back(
-                ir::Property{"", "(" + to_text(*x) + "," + to_text(*y) + ")"});
-        } else if (x) {
+        if (const std::optional<LengthPercentage> x =
+                present_length_percentage(text.common.x)) {
             entity.properties.push_back(ir::Property{"x", *x});
-        } else if (y) {
+        }
+        if (const std::optional<LengthPercentage> y =
+                present_length_percentage(text.common.y)) {
             entity.properties.push_back(ir::Property{"y", *y});
         }
         if (const std::optional<LengthPercentage> dx =
@@ -1214,8 +1440,8 @@ ir::Entity Interpreter::standard_projection(Id node) {
             entity.properties.push_back(ir::Property{"dy", *dy});
         }
         if (text.common.text_anchor) {
-            entity.properties.push_back(ir::Property{
-                "text-anchor", std::string{text_anchor_text(*text.common.text_anchor)}});
+            entity.properties.push_back(
+                ir::Property{"text-anchor", *text.common.text_anchor});
         }
         if (const std::optional<LengthPercentage> font =
                 present_length_percentage(text.common.font_size)) {
@@ -1236,35 +1462,97 @@ ir::Entity Interpreter::standard_projection(Id node) {
     return entity;
 }
 
+std::optional<ir::Value> Interpreter::standard_property(Id node, std::string_view name) {
+    if (name == "transform") return standard_projection(node).transform;
+    if (name == "text" || name == "content") {
+        return standard_projection(node).text;
+    }
+    const ir::Entity entity = standard_projection(node);
+    std::unordered_map<std::string_view, const ir::Value*> properties;
+    properties.reserve(entity.properties.size());
+    for (const ir::Property& property : entity.properties) {
+        properties.try_emplace(property.name, &property.value);
+    }
+    const auto property = properties.find(name);
+    if (property == properties.end()) return std::nullopt;
+    return *property->second;
+}
+
 ir::Entity Interpreter::project_node(Id node) {
-    Session session{*this};
+    ProjectorFlow session{*this};
+    const ir::Entity standard = standard_projection(node);
     for (const DataRegistration& registration : data_) {
         try {
-            if (std::optional<ProjectedEntity> projected = registration.project(node, session)) {
+            if (std::optional<ProjectedEntity> projected =
+                    registration.project(ir::EntityRef::named(standard.id), session)) {
+                if (ir::validate_entity(registration.descriptor, projected->entity)) {
+                    continue;
+                }
                 return std::move(projected->entity);
             }
         } catch (...) {
             continue;
         }
     }
-    return standard_projection(node);
+    return standard;
+}
+
+std::generator<std::string> Interpreter::brief_fragments(
+    const ir::Entity& entity) {
+    // The core always contributes a name. Plugins decorate that name with their own
+    // fields or tags in registration order.
+    co_yield ir::entity_name(entity);
+
+    ProjectorFlow session{*this};
+    for (const BriefRegistration& registration : briefs_) {
+        if ((!registration.type_id.empty() &&
+             registration.type_id != entity.type) ||
+            registration.generate == nullptr) {
+            continue;
+        }
+        try {
+            for (std::string fragment : registration.generate(entity, session)) {
+                co_yield std::move(fragment);
+            }
+        } catch (...) {
+            // A display extension must not make the document unreadable.
+        }
+    }
+}
+
+std::string Interpreter::project_brief(Id node, bool raw) {
+    const std::optional<NodeView> shown = backend_node(node);
+    if (!shown) return {};
+
+    const ir::Entity entity =
+        raw ? standard_projection(node) : project_node(node);
+    std::string text;
+    for (std::string fragment : brief_fragments(entity)) {
+        const std::size_t first = fragment.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) continue;
+        const std::size_t last = fragment.find_last_not_of(" \t\r\n");
+        fragment = fragment.substr(first, last - first + 1);
+        if (!text.empty()) text.push_back(' ');
+        text += fragment;
+    }
+    return text;
 }
 
 std::optional<ir::Entity> Interpreter::entity_for(Id node) {
-    const std::optional<Node> payload = document_.node(node);
+    const std::optional<Node> payload = planner_.node(node);
     if (!payload || !std::holds_alternative<SVGNode>(*payload)) return std::nullopt;
     return project_node(node);
 }
 
 Interpreter::ProjectionIndex Interpreter::build_index() {
     ProjectionIndex index;
-    Session session{*this};
+    ProjectorFlow session{*this};
     std::vector<Id> stack;
-    if (document_.has_document()) stack.push_back(document_.root());
+    if (planner_.has_document()) stack.push_back(planner_.root());
     while (!stack.empty()) {
         const Id node = stack.back();
         stack.pop_back();
-        const std::optional<Node> payload = document_.node(node);
+        const std::optional<Node> payload = planner_.node(node);
         if (!payload || !std::holds_alternative<SVGNode>(*payload)) continue;
 
         ir::Entity entity = standard_projection(node);
@@ -1272,9 +1560,17 @@ Interpreter::ProjectionIndex Interpreter::build_index() {
         for (const DataRegistration& registration : data_) {
             try {
                 if (std::optional<ProjectedEntity> projected =
-                        registration.project(node, session)) {
+                        registration.project(ir::EntityRef::named(entity.id), session)) {
+                    if (ir::validate_entity(registration.descriptor, projected->entity)) {
+                        continue;
+                    }
                     entity = std::move(projected->entity);
-                    hidden = std::move(projected->hidden);
+                    for (const ir::EntityId& id : projected->hidden) {
+                        const std::optional<Id> child = direct_node(id);
+                        if (child && planner_.parent(*child) == node) {
+                            hidden.push_back(*child);
+                        }
+                    }
                     break;
                 }
             } catch (...) {
@@ -1283,63 +1579,37 @@ Interpreter::ProjectionIndex Interpreter::build_index() {
         }
         index.nodes.push_back(IndexedEntity{node, std::move(entity), false});
         for (const Id child : hidden) index.hidden.push_back(child);
-        std::vector<Id> children = document_.children(node);
-        for (auto child = children.rbegin(); child != children.rend(); ++child) {
-            stack.push_back(*child);
-        }
+        for (const Id child : backend_children(node)) stack.push_back(child);
     }
+    index.by_node.reserve(index.nodes.size());
+    index.by_id.reserve(index.nodes.size());
+    for (std::size_t position = 0; position < index.nodes.size(); ++position) {
+        const IndexedEntity& entry = index.nodes[position];
+        index.by_node.emplace(entry.node, position);
+        index.by_id.emplace(entry.entity.id, position);
+    }
+    std::unordered_set<Id> hidden_nodes(index.hidden.begin(), index.hidden.end());
     for (IndexedEntity& entry : index.nodes) {
         std::optional<Id> current = entry.node;
         while (current) {
-            if (std::find(index.hidden.begin(), index.hidden.end(), *current) !=
-                index.hidden.end()) {
+            if (hidden_nodes.contains(*current)) {
                 entry.hidden = true;
                 break;
             }
-            current = document_.parent(*current);
+            current = planner_.parent(*current);
         }
     }
     return index;
 }
 
 std::optional<ir::Entity> Interpreter::parent_entity(const ProjectionIndex& index, Id node) {
-    const std::optional<Id> parent = document_.parent(node);
+    const std::optional<Id> parent = planner_.parent(node);
     if (!parent) return std::nullopt;
-    for (const IndexedEntity& entry : index.nodes) {
-        if (entry.node == *parent && !entry.hidden) return entry.entity;
+    const auto entry = index.by_node.find(*parent);
+    if (entry == index.by_node.end() || index.nodes[entry->second].hidden) {
+        return std::nullopt;
     }
-    return std::nullopt;
-}
-
-ir::TreeView Interpreter::project_tree(std::optional<Id> root) {
-    ir::TreeView view;
-    const ProjectionIndex index = build_index();
-    if (!document_.has_document()) return view;
-    const Id start = root.value_or(document_.root());
-
-    std::function<void(Id, std::size_t, bool)> append =
-        [&](Id node, std::size_t depth, bool last) {
-            const auto entry =
-                std::find_if(index.nodes.begin(), index.nodes.end(),
-                             [node](const IndexedEntity& item) { return item.node == node; });
-            if (entry == index.nodes.end() || entry->hidden) return;
-            std::vector<Id> visible_children;
-            for (const Id child : document_.children(node)) {
-                if (std::none_of(index.nodes.begin(), index.nodes.end(),
-                                 [&](const IndexedEntity& item) {
-                                     return item.node == child && item.hidden;
-                                 })) {
-                    visible_children.push_back(child);
-                }
-            }
-            view.rows.push_back(ir::TreeRow{depth, last, entry->entity});
-            for (std::size_t position = 0; position < visible_children.size(); ++position) {
-                append(visible_children[position], depth + 1,
-                       position + 1 == visible_children.size());
-            }
-        };
-    append(start, 0, true);
-    return view;
+    return index.nodes[entry->second].entity;
 }
 
 ir::NodeView Interpreter::project_show(Id node) {
@@ -1350,49 +1620,136 @@ ir::NodeView Interpreter::project_show(Id node) {
     return view;
 }
 
-std::optional<Id> Interpreter::visible_node(const ProjectionIndex& index,
-                                            const operation::EntityRef& reference) {
-    if (reference.is_root()) {
-        return document_.has_document() ? std::optional<Id>{document_.root()} : std::nullopt;
+ir::NodeView Interpreter::project_raw_show(Id node) {
+    ir::NodeView view;
+    view.entity = standard_projection(node);
+    if (const std::optional<Id> parent = planner_.parent(node)) {
+        view.parent = standard_projection(*parent);
     }
-    if (reference.id == "svg" && document_.has_document()) {
-        return document_.root();
-    }
-    for (const IndexedEntity& entry : index.nodes) {
-        if (!entry.hidden && entry.entity.id == reference.id) return entry.node;
-    }
-    return std::nullopt;
+    return view;
 }
 
-bool Interpreter::Session::has_document() const { return interpreter_.document_.has_document(); }
-Id Interpreter::Session::root() const { return interpreter_.document_.root(); }
-std::optional<Node> Interpreter::Session::node(Id id) const {
-    return interpreter_.document_.node(id);
+ir::ChildrenView Interpreter::project_children(Id node) {
+    ir::ChildrenView view;
+    view.parent = project_node(node);
+    const ProjectionIndex index = build_index();
+    for (const Id child : backend_children(node)) {
+        const auto entry = index.by_node.find(child);
+        if (entry != index.by_node.end() &&
+            !index.nodes[entry->second].hidden) {
+            view.children.push_back(index.nodes[entry->second].entity);
+        }
+    }
+    return view;
 }
-bool Interpreter::Session::has_node(Id id) const {
-    return interpreter_.document_.has_node(id);
+
+ir::ChildrenView Interpreter::project_raw_children(Id node) {
+    ir::ChildrenView view;
+    view.parent = standard_projection(node);
+    for (const Id child : backend_children(node)) {
+        const std::optional<Node> payload = planner_.node(child);
+        if (payload && std::holds_alternative<SVGNode>(*payload)) {
+            view.children.push_back(standard_projection(child));
+        }
+    }
+    return view;
 }
-std::vector<Id> Interpreter::Session::children(Id parent) const {
-    return interpreter_.document_.children(parent);
+
+std::optional<Id> Interpreter::visible_node(const ProjectionIndex& index,
+                                            const ir::EntityRef& reference) {
+    if (reference.is_root()) {
+        return planner_.has_document() ? std::optional<Id>{planner_.root()} : std::nullopt;
+    }
+    if (reference.id == "svg" && planner_.has_document()) {
+        return planner_.root();
+    }
+    const auto entry = index.by_id.find(reference.id);
+    if (entry == index.by_id.end() || index.nodes[entry->second].hidden) {
+        return std::nullopt;
+    }
+    return index.nodes[entry->second].node;
 }
-std::optional<Id> Interpreter::Session::parent(Id node) const {
-    return interpreter_.document_.parent(node);
+
+Result Interpreter::ReadSession::execute(const ir::Operation& operation) {
+    if (ir::operation_access(operation) != ir::Access::Read) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "write-in-read-flow",
+                                  "a read-only command cannot write the document"}};
+    }
+    return interpreter_.execute_read(operation);
 }
-std::optional<Id> Interpreter::Session::find(std::string_view svg_id) const {
-    return interpreter_.document_.find(svg_id);
+
+Result Interpreter::FlowSession::execute(const ir::Operation& operation) {
+    if (depth >= 256) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "flow-recursion",
+                                  "transaction flow exceeded its nesting limit"}};
+    }
+    if (!writable_ && ir::operation_access(operation) != ir::Access::Read) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "write-in-read-flow",
+                                  "a read-only flow cannot write the document"}};
+    }
+    ++depth;
+    Result result = interpreter_.dispatch_in_transaction(operation, *this);
+    --depth;
+    return result;
 }
-Transform Interpreter::Session::transform(Id node) const {
-    return interpreter_.document_.transform(node);
+
+Outcome Interpreter::ProjectorFlow::execute(const ReadIntent& intent) {
+    return std::visit(
+        [this](const auto& value) {
+            return interpreter_.planner_.dispatch(Intent{value});
+        },
+        intent);
 }
-std::size_t Interpreter::Session::element_count() const {
-    return interpreter_.document_.element_count();
+
+Outcome Interpreter::IntentSession::execute(const ReadIntent& intent) {
+    return std::visit(
+        [this](const auto& value) {
+            return interpreter_.planner_.dispatch(Intent{value});
+        },
+        intent);
 }
-Outcome Interpreter::Session::dispatch_backend(const Intent& intent) {
-    return interpreter_.planner_.dispatch(intent);
+
+Outcome Interpreter::IntentSession::execute(const TreeIntent& intent) {
+    Outcome outcome = std::visit(
+        [this](const auto& value) {
+            return interpreter_.planner_.dispatch_staged(Intent{value});
+        },
+        intent);
+    if (!outcome.ok()) {
+        has_failure_ = true;
+        failure_ = interpreter_.from_backend(outcome);
+        return outcome;
+    }
+
+    last_result_ = interpreter_.from_backend(outcome);
+    flow_.writes += 1;
+    if (flow_.writes == 1) {
+        flow_.only_event.reset();
+        if (const auto* event = std::get_if<Event>(&outcome.result)) {
+            if (std::optional<event::EditEvent> edit = edit_event_of(*event)) {
+                flow_.only_event = std::move(*edit);
+            }
+        }
+    } else {
+        flow_.only_event.reset();
+    }
+    return outcome;
 }
-Outcome Interpreter::Session::apply_backend(std::span<const TreeChangeIntent> intents,
-                                            std::string summary) {
-    return interpreter_.planner_.dispatch_batch(intents, std::move(summary));
+
+Result Interpreter::dispatch_read_property(const ir::PropertyRef& property) {
+    const std::optional<Id> node =
+        visible_node(build_index(), ir::EntityRef::named(property.node));
+    if (!node) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "missing-entity",
+                                  "no such shape: " + quote_if_needed(property.node)}};
+    }
+    return Result{ir::ResultKind::View,
+                  ir::View{ir::PropertyView{
+                      property, standard_property(*node, property.name)}}};
 }
 
 }  // namespace svg_editor::interpreter

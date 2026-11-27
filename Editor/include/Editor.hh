@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <deque>
 #include <expected>
+#include <functional>
+#include <generator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -42,9 +44,22 @@ public:
     // branch that quietly does nothing.
     Outcome translate(const ChangeIntent& intent);
 
-    // Apply several tree edits in order and publish them as one history entry. Each step
-    // sees the changes staged by the steps before it.
-    Outcome translate_batch(std::span<const TreeChangeIntent> intents, std::string summary);
+    // A translator-owned transaction. Every staged command and every read shares this
+    // scope, so a flow can branch on the result of a write it has just issued.
+    void begin_transaction();
+    [[nodiscard]] bool transaction_open() const { return flow_transaction_ != nullptr; }
+    Outcome stage(const ChangeIntent& intent);
+    void commit_transaction(event::EditEvent event, std::size_t steps = 1);
+    void rollback_transaction();
+
+    [[nodiscard]] bool has_document() const;
+    [[nodiscard]] Id root() const;
+    [[nodiscard]] std::optional<Node> view_node(Id id) const;
+    [[nodiscard]] std::generator<Id> view_children(Id parent) const;
+    [[nodiscard]] std::optional<Id> view_parent(Id node) const;
+    [[nodiscard]] std::optional<Id> view_find(std::string_view svg_id) const;
+    [[nodiscard]] Transform view_transform(Id node) const;
+    [[nodiscard]] std::size_t view_element_count() const;
 
     // A live window over the Editor-owned history, defaulting to 20 checkpoints. The
     // return value refers to the Editor and must not outlive it.
@@ -95,6 +110,7 @@ private:
     Subtree new_element(const CreatePolygon& intent) const;
     Subtree new_element(const CreateText& intent) const;
     Subtree new_element(const CreateGroup& intent) const;
+    Subtree new_element(const CreateNode& intent) const;
 
     // One create for every kind: the id has to be free, the element goes last among the
     // children of the parent the instruction named, and the body is written once. Which
@@ -104,7 +120,7 @@ private:
 
     Transaction& transaction() { return *active_transaction_; }
     std::optional<Node> node(Id id) const;
-    std::vector<Id> children(Id parent) const;
+    std::generator<Id> children(Id parent) const;
     std::optional<Id> parent(Id node) const;
     std::optional<Id> find(std::string_view svg_id) const;
 
@@ -122,5 +138,8 @@ private:
 
     Document& document_;
     Transaction* active_transaction_ = nullptr;
+    std::unique_ptr<Transaction> flow_transaction_;
+    std::size_t flow_before_position_ = 0;
+    CommitId flow_before_commit_ = 0;
     bool clear_history_after_edit_ = false;
 };

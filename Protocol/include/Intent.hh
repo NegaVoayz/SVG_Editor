@@ -71,6 +71,14 @@ struct CreateGroup {
     NodeRef parent = RootRef{};
     bool parent_named = false;
 };
+// The generic primitive emitted by type handlers. The kind names the concrete Model
+// payload family; frontend type and property definitions remain in the plugin.
+struct CreateNode {
+    std::string id;
+    std::string kind;
+    NodeRef parent = RootRef{};
+    bool parent_named = false;
+};
 struct Delete { NodeRef node; };
 // The selectors are optional. With neither, a leaf changes its own params and a
 // container changes its descendants' params; the Editor refuses the combinations that
@@ -286,6 +294,19 @@ struct SetModelKind {
     std::string value;
 };
 
+using FieldValue =
+    std::variant<std::string, bool, std::int64_t, double, LengthPercentage, Paint, Transform,
+                 std::vector<Shape::Point>, Container::ViewBox, Text::Anchor>;
+
+// The low-level, type-erased property write used by IR flows. The Basic operation DLL has
+// already chosen the field and parsed its typed value; the Editor only applies it to the
+// concrete payload that owns it.
+struct SetField {
+    NodeRef node;
+    std::string name;
+    FieldValue value;
+};
+
 // The attributes, one variant. `set` is one instruction, as `create` is, and which
 // attribute it names is the second question - asked where the node that has to carry it is
 // known.
@@ -304,19 +325,21 @@ struct SetCanvas { MaybeLengthPercentage width, height; };
 // Back to a fresh document: an empty tree, the canvas the instruction gave (default 800x600
 // for whichever side it left out), no history and no file behind it.
 struct Init { MaybeLengthPercentage width, height; };
-struct ShowTree { NodeRef node = RootRef{}; };
+// One level of the tree: the direct children of a node, in saved document order.
+struct ShowChildren { NodeRef node; };
 struct Show { NodeRef node; };
+// Whether the version visible at the current checkout has a retained predecessor.
+// This is a storage-level read: it does not resolve a virtual type or inspect hidden
+// members of one.
+struct HasChanged { NodeRef node; };
 struct ShowHistory {
     std::optional<std::size_t> limit;
-};
-// A display-scale instruction. It names no document node and is answered by the Planner's
-// view state, so it never reaches the Editor or creates a commit.
-struct Zoom {
-    float factor;
 };
 struct Read { std::string path; };
 // No path: write where the document was read from, which FileSystem remembers.
 struct Save { std::optional<std::string> path; };
+// List the process's current working directory. It carries no document or path state.
+struct ListDirectory {};
 
 // The element instructions, one variant of their own: which element a line asks for is a
 // question for the layer that builds one, so the Planner only has to know that a line is a
@@ -328,22 +351,26 @@ using Create =
 // Planner and the Editor dispatch on it with std::visit, so every case is answered by a
 // specialization rather than by a chain over verbs. A create is answered by a second visit,
 // over the kinds it may hold.
-using Intent = std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, Set, Undo, Redo,
-                            Checkout, SetCanvas, Init, ShowTree, Show, ShowHistory, Zoom, Read, Save>;
+using Intent = std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, Set, SetModelKind, Undo, Redo,
+                            CreateNode, SetField, Checkout, SetCanvas, Init, ShowChildren, Show,
+                            ShowHistory, Read, Save, HasChanged, ListDirectory>;
+
+// The only backend reads a type projector may issue.
+using ReadIntent = std::variant<ShowChildren, Show, HasChanged>;
+
+// Tree changes a type-specific IR handler may issue. History, files and context changes
+// are deliberately absent: those are command-level operations, never type translations.
+using TreeIntent =
+    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back,
+                 Set, SetModelKind, CreateNode, SetField>;
 
 // The context instructions on their own. FileSystem owns their file syntax, paths and
 // context baselines, so the Planner only has to recognise that a request is one of them.
-using FileIntent = std::variant<Init, Read, Save>;
+using FileIntent = std::variant<Init, Read, Save, ListDirectory>;
 
 // The change instructions on their own: the Editor is typed to these, so a view or a
 // context instruction reaching the write path is not a runtime branch it has to refuse, it
 // is a type it does not accept.
 using ChangeIntent =
-    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, Set, SetCanvas, Undo, Redo,
-                 Checkout>;
-
-// The tree edits a plugin may combine into one atomic transaction. History navigation and
-// the canvas baseline are complete instructions of their own: they do not share the
-// transaction that moves or changes tree nodes.
-using TreeChangeIntent =
-    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, Set, SetModelKind>;
+    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, Set, SetModelKind, SetCanvas, Undo, Redo,
+                 CreateNode, SetField, Checkout>;

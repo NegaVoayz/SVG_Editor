@@ -36,7 +36,11 @@ std::optional<Node> Document::node(Id id) const {
 
 bool Document::has_node(Id id) const { return store_.has_node(id); }
 
-std::vector<Id> Document::children(Id parent) const { return store_.children(parent); }
+bool Document::has_previous_version(Id id) const {
+    return store_.has_previous_version(id);
+}
+
+std::generator<Id> Document::children(Id parent) const { return store_.children(parent); }
 
 std::optional<Id> Document::parent(Id node) const {
     const Id above = store_.parent(node);
@@ -160,20 +164,18 @@ std::optional<Node> Transaction::node(Id id) const {
     return document_.node(id);
 }
 
-std::vector<Id> Transaction::children(Id parent) const {
-    std::vector<Id> result;
+std::generator<Id> Transaction::children(Id parent) const {
     const std::optional<Node> holder = node(parent);
-    if (!holder) return result;
+    if (!holder) co_return;
     const std::optional<ChildAttr> attr = child_attr_of(*holder);
-    if (!attr) return result;
+    if (!attr) co_return;
 
     for (Id child = attr->first_child; child != no_id;) {
         const std::optional<Node> payload = node(child);
         if (!payload) throw std::logic_error("Transaction: a child link names no live node");
-        result.push_back(child);
+        co_yield child;
         child = links_of(*payload).next;
     }
-    return result;
 }
 
 std::optional<Id> Transaction::parent(Id id) const {

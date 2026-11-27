@@ -8,7 +8,7 @@
 
 namespace {
 
-namespace op = svg_editor::operation;
+namespace op = svg_editor::ir;
 
 }  // namespace
 

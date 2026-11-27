@@ -65,10 +65,10 @@ NodeShape shape_of(const Node& payload) { return std::visit(ShapeOf{}, payload);
 // The words of a text element: what the character data under it says. SVG keeps text
 // in children rather than in an attribute, and a tree in which every word is a line
 // of its own is unreadable, so the two are handed to the front end together.
-std::string content_of(const Document& document, Id node) {
+std::string content_of(const Editor& editor, Id node) {
     std::string text;
-    for (const Id child : document.children(node)) {
-        const std::optional<Node> payload = document.node(child);
+    for (const Id child : editor.view_children(node)) {
+        const std::optional<Node> payload = editor.view_node(child);
         if (payload && std::holds_alternative<PlainText>(*payload)) {
             text += std::get<PlainText>(*payload).content;
         }
@@ -79,32 +79,30 @@ std::string content_of(const Document& document, Id node) {
 // A shown node's parent, when it is not the root. The payload travels with the parent id
 // because a view is a snapshot: the front end names the parent from this copy rather than
 // reaching back into the document after the read has returned.
-std::optional<NodeParent> parent_of(const Document& document, Id node) {
-    const std::optional<Id> parent = document.parent(node);
+std::optional<NodeParent> parent_of(const Editor& editor, Id node) {
+    const std::optional<Id> parent = editor.view_parent(node);
     if (!parent) return std::nullopt;
 
-    const std::optional<Node> payload = document.node(*parent);
+    const std::optional<Node> payload = editor.view_node(*parent);
     if (!payload) return std::nullopt;
     return NodeParent{*parent, std::get<ElementShape>(shape_of(*payload))};
 }
 
-// Reading the tree is the Planner's half of a view: the walk that turns the document
-// into the rows a front end can render. The words around them are not its business.
-void append_rows(std::vector<TreeRow>& rows, const Document& document, Id node, std::size_t depth, bool last) {
-    const std::optional<Node> payload = document.node(node);
-    if (!payload) return;
-    // Character data is not a node of the tree a user edits: it is part of the text
-    // element that holds it, and it travels with it.
-    NodeShape shape = shape_of(*payload);
-    if (std::holds_alternative<CharacterView>(shape)) return;
-
-    rows.push_back(TreeRow{depth, last, node, std::get<ElementShape>(std::move(shape)), content_of(document, node),
-                           document.transform(node)});
-
-    const std::vector<Id> children = document.children(node);
-    for (std::size_t index = 0; index < children.size(); ++index) {
-        append_rows(rows, document, children[index], depth + 1, index + 1 == children.size());
+std::optional<Id> look_up(const Editor& editor, const NodeRef& reference) {
+    if (std::holds_alternative<RootRef>(reference)) {
+        const Id root = editor.root();
+        return root == no_id ? std::nullopt : std::optional<Id>{root};
     }
+    if (std::holds_alternative<HandleRef>(reference)) {
+        const Id id = std::get<HandleRef>(reference).id;
+        return editor.view_node(id) ? std::optional<Id>{id} : std::nullopt;
+    }
+    const std::string& name = std::get<SvgIdRef>(reference).name;
+    if (name == "svg") {
+        const Id root = editor.root();
+        if (root != no_id) return root;
+    }
+    return editor.view_find(name);
 }
 
 }  // namespace
@@ -116,47 +114,68 @@ Planner::Planner(Document& document, Editor& editor, FileSystem& filesystem)
 // change instruction there, so what is left is what the Planner itself answers - the
 // views, and which document is being edited. Each of these is short enough to read
 // where it is routed, so there is no second place to look for what one of them does.
-template<> Outcome Planner::handle<ShowTree>(const ShowTree& intent) {
-    if (!document_.has_document()) return no_document(Kind::View);
-    const std::optional<Id> node = look_up(document_, intent.node);
+template<> Outcome Planner::handle<ShowChildren>(const ShowChildren& intent) {
+    if (!editor_.has_document()) return no_document(Kind::View);
+    const std::optional<Id> node = look_up(editor_, intent.node);
     if (!node) return refused(Kind::View, fault::MissingShape{intent.node});
 
-    // The root of the view is the row the front end prints first, and its children are
-    // the rows under it - which is why the walk starts at depth 0.
-    TreeView view;
-    append_rows(view.rows, document_, *node, 0, true);
+    ChildrenView view{*node, {}};
+    for (const Id child : editor_.view_children(*node)) {
+        const std::optional<Node> payload = editor_.view_node(child);
+        if (!payload) return refused(Kind::View, fault::InternalError{});
+        view.children.push_back(ChildView{
+            child, shape_of(*payload), content_of(editor_, child),
+            editor_.view_transform(child)});
+    }
     return viewed(Kind::View, View{std::move(view)});
 }
 
 template<> Outcome Planner::handle<Show>(const Show& intent) {
-    if (!document_.has_document()) return no_document(Kind::View);
-    const std::optional<Id> node = look_up(document_, intent.node);
+    if (!editor_.has_document()) return no_document(Kind::View);
+    const std::optional<Id> node = look_up(editor_, intent.node);
     if (!node) return refused(Kind::View, fault::MissingShape{intent.node});
 
-    const std::optional<Node> payload = document_.node(*node);
+    const std::optional<Node> payload = editor_.view_node(*node);
     if (!payload) return refused(Kind::View, fault::InternalError{});  // cannot happen: look_up
-    return viewed(Kind::View, View{NodeView{*node, shape_of(*payload), content_of(document_, *node),
-                                            parent_of(document_, *node), document_.transform(*node)}});
+    return viewed(Kind::View, View{NodeView{*node, shape_of(*payload), content_of(editor_, *node),
+                                            parent_of(editor_, *node), editor_.view_transform(*node)}});
+}
+
+template<> Outcome Planner::handle<HasChanged>(const HasChanged& intent) {
+    if (!document_.has_document()) return no_document(Kind::View);
+    // Read the current checkout rather than the Editor's staged view. The underlying
+    // predicate is defined by a hive snapshot and does not include an open overlay.
+    const std::optional<Id> node = look_up(document_, intent.node);
+    if (!node) return refused(Kind::View, fault::MissingShape{intent.node});
+    return viewed(Kind::View,
+                  View{ChangeView{intent.node, document_.has_previous_version(*node)}});
 }
 
 template<> Outcome Planner::handle<ShowHistory>(const ShowHistory& intent) {
-    if (!document_.has_document()) return no_document(Kind::View);
+    if (!editor_.has_document()) return no_document(Kind::View);
     return viewed(Kind::View, View{editor_.history(intent.limit)});
-}
-
-template<> Outcome Planner::handle<Zoom>(const Zoom& intent) {
-    if (!std::isfinite(intent.factor) || intent.factor <= 0.0F) {
-        return refused(Kind::View, fault::ZoomFactorNotPositive{});
-    }
-    zoom_ = intent.factor;
-    return viewed(Kind::View, ZoomView{zoom_});
 }
 
 Outcome Planner::dispatch(const Intent& intent) {
     return std::visit([this](const auto& value) { return handle(value); }, intent);
 }
 
-Outcome Planner::dispatch_batch(std::span<const TreeChangeIntent> intents, std::string summary) {
-    if (!document_.has_document()) return no_document(Kind::Change);
-    return editor_.translate_batch(intents, std::move(summary));
+Outcome Planner::dispatch_staged(const Intent& intent) {
+    return std::visit(
+        [this](const auto& value) -> Outcome {
+            using T = std::remove_cvref_t<decltype(value)>;
+            if constexpr (std::is_constructible_v<ChangeIntent, T>) {
+                return editor_.stage(ChangeIntent{value});
+            } else if constexpr (std::is_same_v<T, ShowChildren> ||
+                                 std::is_same_v<T, Show> ||
+                                 std::is_same_v<T, HasChanged> ||
+                                 std::is_same_v<T, ShowHistory>) {
+                return handle(value);
+            } else {
+                static_assert(std::is_constructible_v<FileIntent, T>);
+                return refused(Kind::Context, fault::PluginError{
+                    "", "file operations cannot run inside a tree transaction"});
+            }
+        },
+        intent);
 }

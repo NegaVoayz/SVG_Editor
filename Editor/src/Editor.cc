@@ -156,56 +156,109 @@ Outcome Editor::translate(const ChangeIntent& intent) {
     return outcome;
 }
 
-Outcome Editor::translate_batch(std::span<const TreeChangeIntent> intents, std::string summary) {
-    if (intents.empty()) {
-        return refused(Kind::Change, fault::PluginError{"", "a transaction needs at least one edit"});
+void Editor::begin_transaction() {
+    if (flow_transaction_) throw std::logic_error("Editor: a flow transaction is already open");
+    sync_history();
+    flow_before_position_ = document_.position();
+    flow_before_commit_ = document_.commit_id();
+    flow_transaction_ = std::unique_ptr<Transaction>{new Transaction(document_.transaction())};
+    active_transaction_ = flow_transaction_.get();
+    document_.begin_instruction();
+}
+
+Outcome Editor::stage(const ChangeIntent& intent) {
+    if (!flow_transaction_) {
+        return refused(Kind::Change,
+                       fault::PluginError{"", "an edit must run inside a transaction flow"});
     }
-    if (summary.empty()) {
-        return refused(Kind::Change, fault::PluginError{"", "a transaction needs a summary"});
+    if (std::holds_alternative<Undo>(intent) || std::holds_alternative<Redo>(intent) ||
+        std::holds_alternative<Checkout>(intent)) {
+        return refused(
+            Kind::Change,
+            fault::PluginError{"", "history navigation cannot run inside a tree transaction"});
+    }
+    if (!document_.has_document()) return no_document(Kind::Change);
+    try {
+        return std::visit([this](const auto& value) { return handle(value); }, intent);
+    } catch (const std::exception& error) {
+        if (const char* debug = std::getenv("SVG_EDITOR_DEBUG");
+            debug != nullptr && *debug != '\0') {
+            std::cerr << "internal flow edit failure: " << error.what() << '\n';
+        }
+        return refused(Kind::Change,
+                       fault::PluginError{"", "the transaction step failed"});
+    }
+}
+
+void Editor::commit_transaction(event::EditEvent event, std::size_t steps) {
+    if (!flow_transaction_) throw std::logic_error("Editor: no flow transaction is open");
+    if (flow_transaction_->empty()) {
+        rollback_transaction();
+        return;
     }
 
-    sync_history();
-    const std::size_t before_position = document_.position();
-    const CommitId before_commit = document_.commit_id();
-    Outcome outcome = refused(Kind::Change, fault::InternalError{});
-    Transaction edit = document_.transaction();
-    active_transaction_ = &edit;
-    document_.begin_instruction();
-    bool committed = false;
-    try {
-        for (const TreeChangeIntent& intent : intents) {
-            outcome = std::visit([this](const auto& value) { return handle(value); }, intent);
-            if (!outcome.ok()) break;
-        }
-        if (outcome.ok()) {
-            if (edit.empty()) {
-                outcome = refused(Kind::Change,
-                                  fault::PluginError{"", "the transaction staged no changes"});
-            } else {
-                commit_edit(edit);
-                committed = true;
-                outcome = happened(Kind::Change, event::PluginTransaction{summary, intents.size()});
-            }
-        }
-    } catch (const std::exception& error) {
-        if (const char* debug = std::getenv("SVG_EDITOR_DEBUG"); debug != nullptr && *debug != '\0') {
-            std::cerr << "internal plugin transaction failure: " << error.what() << '\n';
-        }
-        outcome = refused(Kind::Change, fault::PluginError{"", "the transaction failed"});
-    }
+    commit_edit(*flow_transaction_);
+    const std::size_t after_position = document_.position();
+    const CommitId after_commit = document_.commit_id();
+    flow_transaction_.reset();
     active_transaction_ = nullptr;
     document_.finish_instruction();
 
-    const std::size_t after_position = document_.position();
-    const CommitId after_commit = document_.commit_id();
-    if (committed && after_commit > before_commit && after_position == before_position + 1) {
-        record_history_event(after_position - 1, after_commit,
-                             event::EditEvent{std::get<event::PluginTransaction>(outcome.event())});
-    } else if (committed) {
-        outcome = refused(Kind::Change, fault::PluginError{"", "the transaction did not create one history entry"});
+    if (clear_history_after_edit_) document_.clear_history(true);
+    clear_history_after_edit_ = false;
+
+    if (after_position != flow_before_position_ + 1) {
+        throw std::logic_error("Editor: a flow transaction did not create one history entry");
     }
+    if (std::holds_alternative<event::PluginTransaction>(event)) {
+        std::get<event::PluginTransaction>(event).steps = steps;
+    }
+    record_history_event(after_position - 1, after_commit, std::move(event));
     sync_history();
-    return outcome;
+}
+
+void Editor::rollback_transaction() {
+    if (!flow_transaction_) return;
+    active_transaction_ = nullptr;
+    flow_transaction_.reset();
+    document_.finish_instruction();
+    clear_history_after_edit_ = false;
+    sync_history();
+}
+
+bool Editor::has_document() const { return document_.has_document(); }
+
+Id Editor::root() const {
+    return active_transaction_ ? active_transaction_->root() : document_.root();
+}
+
+std::optional<Node> Editor::view_node(Id id) const { return node(id); }
+
+std::generator<Id> Editor::view_children(Id parent) const { return children(parent); }
+
+std::optional<Id> Editor::view_parent(Id node) const { return parent(node); }
+
+std::optional<Id> Editor::view_find(std::string_view svg_id) const { return find(svg_id); }
+
+Transform Editor::view_transform(Id id) const {
+    const std::optional<Node> payload = node(id);
+    if (!payload || !std::holds_alternative<SVGNode>(*payload)) return {};
+    return std::get<SVGNode>(*payload).transform_attr.transform;
+}
+
+std::size_t Editor::view_element_count() const {
+    if (!has_document()) return 0;
+    std::size_t count = 0;
+    std::vector<Id> pending{root()};
+    while (!pending.empty()) {
+        const Id current = pending.back();
+        pending.pop_back();
+        const std::optional<Node> payload = node(current);
+        if (!payload) continue;
+        if (std::holds_alternative<SVGNode>(*payload)) ++count;
+        for (const Id child : children(current)) pending.push_back(child);
+    }
+    return count;
 }
 
 std::expected<Id, Refusal> Editor::resolve(const NodeRef& reference) const {
@@ -243,8 +296,12 @@ std::optional<Node> Editor::node(Id id) const {
     return active_transaction_ ? active_transaction_->node(id) : document_.node(id);
 }
 
-std::vector<Id> Editor::children(Id parent) const {
-    return active_transaction_ ? active_transaction_->children(parent) : document_.children(parent);
+std::generator<Id> Editor::children(Id parent) const {
+    if (active_transaction_) {
+        for (const Id child : active_transaction_->children(parent)) co_yield child;
+    } else {
+        for (const Id child : document_.children(parent)) co_yield child;
+    }
 }
 
 std::optional<Id> Editor::parent(Id id) const {

@@ -7,7 +7,6 @@
 #include <string_view>
 
 #include "Command.hh"
-#include "Create.hh"
 
 namespace {
 
@@ -49,9 +48,10 @@ int main() {
         std::string_view{"init"},
         std::string_view{"read"},
         std::string_view{"save"},
+        std::string_view{"dir"},
     };
 
-    CHECK(core_command_plugins().size() == 22);
+    CHECK(core_command_plugins().size() == 23);
     for (const CoreCommandPlugin& plugin : core_command_plugins()) {
         CHECK(!plugin.name.empty());
         CHECK(plugin.register_commands != nullptr);
@@ -62,7 +62,9 @@ int main() {
     for (const std::string_view name : expected_names) {
         const CoreCommand* command = commands.find(name);
         CHECK(command != nullptr);
-        if (command != nullptr) CHECK(command->read != nullptr);
+        if (command != nullptr) {
+            CHECK(command->read != nullptr || command->read_flow != nullptr);
+        }
     }
     CHECK(commands.find("missing") == nullptr);
 
@@ -71,18 +73,11 @@ int main() {
     CHECK(help.find("view") < help.find("change"));
     CHECK(help.find("change") < help.find("context"));
 
-    std::string kinds;
-    for (const std::string_view kind : element_kind_names()) {
-        if (!kinds.empty()) kinds += " | ";
-        kinds += kind;
-    }
-    CHECK(help.find("             " + kinds + "\n") != std::string::npos);
-
     bool duplicate_refused = false;
     try {
         CoreCommandRegistry duplicate;
-        duplicate.add_command("same", commands.find("tree")->read);
-        duplicate.add_command("same", commands.find("tree")->read);
+        duplicate.add_command("same", commands.find("history")->read);
+        duplicate.add_command("same", commands.find("history")->read);
     } catch (const std::invalid_argument&) {
         duplicate_refused = true;
     }
@@ -91,7 +86,7 @@ int main() {
     bool unnamed_refused = false;
     try {
         CoreCommandRegistry unnamed;
-        unnamed.add_command("", commands.find("tree")->read);
+        unnamed.add_command("", commands.find("history")->read);
     } catch (const std::invalid_argument&) {
         unnamed_refused = true;
     }
@@ -105,6 +100,15 @@ int main() {
         readerless_refused = true;
     }
     CHECK(readerless_refused);
+
+    bool read_handlerless_refused = false;
+    try {
+        CoreCommandRegistry read_handlerless;
+        read_handlerless.add_read_command("read_handlerless", nullptr);
+    } catch (const std::invalid_argument&) {
+        read_handlerless_refused = true;
+    }
+    CHECK(read_handlerless_refused);
 
     return failures == 0 ? 0 : 1;
 }

@@ -1,10 +1,8 @@
-#include <array>
 #include <cstdio>
 #include <expected>
 #include <optional>
-#include <stdexcept>
 #include <string>
-#include <utility>
+#include <string_view>
 #include <vector>
 
 #include "Document.hh"
@@ -26,75 +24,121 @@ void check(bool condition, const char* expression, int line) {
     ++failures;
 }
 
-bool has_warning(const std::vector<std::string>& warnings, std::string_view fragment) {
+bool has_warning(const std::vector<std::string>& warnings,
+                 std::string_view fragment) {
     for (const std::string& warning : warnings) {
         if (warning.find(fragment) != std::string::npos) return true;
     }
     return false;
 }
 
-std::optional<ProjectedEntity> project_nothing(Id, BackendSession&) {
+std::optional<ProjectedEntity> project_nothing(
+    ir::EntityRef, ReadIntentFlow&) {
     return std::nullopt;
 }
 
-std::expected<operation::ExtensionOperation, ir::Failure> parse_test(
-    ParsedOperationView view) {
-    return operation::ExtensionOperation{
-        "test.thing", std::string{view.phrase},
-        std::vector<std::string>{view.arguments.begin(), view.arguments.end()}};
-}
-
-std::expected<operation::ExtensionOperation, ir::Failure> parse_wrong_type(
-    ParsedOperationView view) {
-    return operation::ExtensionOperation{"wrong.type", std::string{view.phrase}, {}};
-}
-
-std::expected<operation::ExtensionOperation, ir::Failure> parse_throws(
-    ParsedOperationView) {
-    throw std::runtime_error("parse exploded");
-}
-
-PluginResult translate_test(const operation::ExtensionOperation&, BackendSession&) {
+ir::Result handle(ir::OperationKind, const ir::Operation&,
+                  const TargetContext&, IntentFlow&) {
     ir::Report report;
-    report.kind = ir::ResultKind::View;
+    report.kind = ir::ResultKind::Change;
     report.summary = "test operation";
-    return PluginResult::reported(std::move(report));
+    return Result{ir::ResultKind::Change, std::move(report)};
 }
 
-PluginResult intercept_pass(const Intent&, BackendSession&, Id) {
-    return PluginResult::pass();
-}
+class FakeDirectoryReader final : public DirectoryReader {
+public:
+    explicit FakeDirectoryReader(std::expected<DirectoryView, std::string> value)
+        : value_(std::move(value)) {}
+
+    std::expected<DirectoryView, std::string> read_current() override {
+        return value_;
+    }
+
+private:
+    std::expected<DirectoryView, std::string> value_;
+};
 
 }  // namespace
 
 #define CHECK(condition) check((condition), #condition, __LINE__)
 
 int main() {
+    Document directory_document;
+    Editor directory_editor{directory_document};
+    FakeDirectoryReader directory_reader{DirectoryView{
+        "C:/work",
+        {{"docs", DirectoryEntryKind::Directory},
+         {"demo.svg", DirectoryEntryKind::File},
+         {"broken", DirectoryEntryKind::Other}}}};
+    FileSystem directory_files{directory_document, directory_reader};
+    Planner directory_planner{directory_document, directory_editor,
+                               directory_files};
+    Interpreter directory_interpreter{directory_document, directory_planner};
+    const ir::Result directory = directory_interpreter.dispatch(ir::ListDirectory{});
+    CHECK(directory.ok());
+    CHECK(directory.kind == ir::ResultKind::View);
+    const auto* directory_value = std::get_if<ir::View>(&directory.result);
+    const auto* directory_view =
+        directory_value == nullptr ? nullptr
+                                   : std::get_if<ir::DirectoryView>(directory_value);
+    CHECK(directory_view != nullptr);
+    if (directory_view != nullptr) {
+        CHECK(directory_view->path == "C:/work");
+        CHECK(directory_view->entries.size() == 3);
+        CHECK(directory_view->entries[0].kind == ir::DirectoryKind::Directory);
+        CHECK(directory_view->entries[1].kind == ir::DirectoryKind::File);
+        CHECK(directory_view->entries[2].kind == ir::DirectoryKind::Other);
+    }
+
+    Document failed_directory_document;
+    Editor failed_directory_editor{failed_directory_document};
+    FakeDirectoryReader failed_reader{std::unexpected(std::string{"C:/denied"})};
+    FileSystem failed_directory_files{failed_directory_document, failed_reader};
+    Planner failed_directory_planner{failed_directory_document,
+                                      failed_directory_editor,
+                                      failed_directory_files};
+    Interpreter failed_directory_interpreter{failed_directory_document,
+                                              failed_directory_planner};
+    const ir::Result failed_directory =
+        failed_directory_interpreter.dispatch(ir::ListDirectory{});
+    CHECK(!failed_directory.ok());
+    const auto* failure = std::get_if<ir::Failure>(&failed_directory.result);
+    CHECK(failure != nullptr && failure->message ==
+                                   "cannot read directory: C:/denied");
+    CHECK(failed_directory_interpreter.dispatch(ir::Init{}).ok());
+
     DataPluginSet malformed;
     CHECK(!malformed.add(DataRegistration{
-        "bad", ir::TypeDescriptor{"bad", "bad", {}}, &project_nothing}));
+        "bad", ir::TypeDescriptor{"bad", "bad", "bad", {}},
+        &project_nothing}));
     CHECK(!malformed.add(DataRegistration{
-        "bad", ir::TypeDescriptor{"bad.type", "", {}}, &project_nothing}));
+        "bad", ir::TypeDescriptor{"bad.type", "bad.type", "", {}},
+        &project_nothing}));
     CHECK(!malformed.add(DataRegistration{
         "bad",
-        ir::TypeDescriptor{"bad.type", "bad",
+        ir::TypeDescriptor{"bad.type", "bad.type", "bad",
                            {{"same", ir::ValueKind::Text},
                             {"same", ir::ValueKind::Integer}}},
         &project_nothing}));
     CHECK(!malformed.add(DataRegistration{
-        "bad", ir::TypeDescriptor{"bad.type", "bad", {}}, nullptr}));
+        "bad", ir::TypeDescriptor{"bad.type", "bad.type", "bad", {}},
+        nullptr}));
     CHECK(malformed.registrations().empty());
     CHECK(malformed.warnings().size() == 4);
 
     OperationPluginSet malformed_operations;
-    CHECK(!malformed_operations.add(OperationRegistration{"plugin", "bad", std::nullopt,
-                                                          nullptr}));
+    CHECK(!malformed_operations.add(OperationRegistration{
+        "plugin", "bad", {}}));
     CHECK(!malformed_operations.add(OperationRegistration{
         "plugin", "test.thing",
-        ExtensionDeclaration{"test create", "help", &parse_test, nullptr}, nullptr}));
+        {{ir::OperationKind::CreateNode, &handle}}}));
     CHECK(!malformed_operations.add(OperationRegistration{
         "plugin", "test.thing",
-        ExtensionDeclaration{"test create", "", &parse_test, &translate_test}, nullptr}));
+        {{ir::OperationKind::Move, nullptr}}}));
+    CHECK(!malformed_operations.add(OperationRegistration{
+        "plugin", "test.thing",
+        {{ir::OperationKind::Move, &handle},
+         {ir::OperationKind::Move, &handle}}}));
     CHECK(malformed_operations.registrations().empty());
 
     Document document;
@@ -105,106 +149,45 @@ int main() {
 
     DataPluginSet data;
     CHECK(data.add(DataRegistration{
-        "plugin-a", ir::TypeDescriptor{"test.thing", "thing",
-                                      {{"label", ir::ValueKind::Text}}},
+        "plugin-a",
+        ir::TypeDescriptor{"test.thing", "test.thing", "thing", {}},
         &project_nothing}));
+    interpreter.merge(data, "a.dll");
+    CHECK(interpreter.has_type("test.thing"));
+
     DataPluginSet duplicate_data;
     CHECK(duplicate_data.add(DataRegistration{
-        "plugin-b", ir::TypeDescriptor{"test.thing", "other", {}}, &project_nothing}));
-    interpreter.merge(data, "a.dll");
+        "plugin-b",
+        ir::TypeDescriptor{"test.thing", "test.thing", "other", {}},
+        &project_nothing}));
     interpreter.merge(duplicate_data, "b.dll");
-    CHECK(has_warning(interpreter.warnings(), "duplicate frontend type 'test.thing'"));
-    CHECK(interpreter.has_type("test.thing"));
+    CHECK(has_warning(interpreter.warnings(),
+                      "duplicate frontend type 'test.thing'"));
 
     OperationPluginSet operations;
     CHECK(operations.add(OperationRegistration{
         "plugin-a", "test.thing",
-        ExtensionDeclaration{"test short", "short help", &parse_test, &translate_test},
-        &intercept_pass}));
+        {{ir::OperationKind::Move, &handle}}}));
     interpreter.merge(operations, "a.dll");
-    CHECK(interpreter.has_operation_phrase("test short"));
-    CHECK(interpreter.help().find("test short") != std::string::npos);
-
-    // No phrase match means the core grammar remains responsible.
-    CHECK(!interpreter.parse_operation(std::array<std::string, 2>{"test", "other"})
-               .has_value());
-
-    const std::vector<std::string> short_words{"test", "short", "argument"};
-    const auto short_parsed = interpreter.parse_operation(short_words);
-    CHECK(short_parsed.has_value());
-    CHECK(short_parsed.has_value() && short_parsed->has_value());
-    if (short_parsed.has_value() && short_parsed->has_value()) {
-        const auto* extension =
-            std::get_if<operation::ExtensionOperation>(&**short_parsed);
-        CHECK(extension != nullptr);
-        if (extension != nullptr) {
-            CHECK(extension->type == "test.thing");
-            CHECK(extension->arguments.size() == 1);
-        }
-        const Result result = interpreter.dispatch(**short_parsed);
-        CHECK(result.ok());
-        if (const auto* report = std::get_if<ir::Report>(&result.result)) {
-            CHECK(report->summary == "test operation");
-        }
-    }
-
-    // A longer exact prefix wins over the shorter one registered first.
-    OperationPluginSet longer;
-    CHECK(longer.add(OperationRegistration{
-        "plugin-a", "test.thing",
-        ExtensionDeclaration{"test short long", "long help", &parse_test, &translate_test},
-        nullptr}));
-    interpreter.merge(longer, "long.dll");
-    const std::vector<std::string> long_words{"test", "short", "long"};
-    const auto long_parsed = interpreter.parse_operation(long_words);
-    CHECK(long_parsed.has_value());
-    if (long_parsed.has_value() && long_parsed->has_value()) {
-        const auto* extension = std::get_if<operation::ExtensionOperation>(&**long_parsed);
-        CHECK(extension != nullptr);
-        if (extension != nullptr) CHECK(extension->name == "test short long");
-    }
+    CHECK(interpreter.has_operation_handler(
+        "test.thing", ir::OperationKind::Move));
+    CHECK(!interpreter.has_operation_handler(
+        "test.thing", ir::OperationKind::Delete));
 
     OperationPluginSet duplicate_operation;
     CHECK(duplicate_operation.add(OperationRegistration{
         "plugin-b", "test.thing",
-        ExtensionDeclaration{"test short", "duplicate", &parse_test, &translate_test},
-        nullptr}));
+        {{ir::OperationKind::Move, &handle}}}));
     interpreter.merge(duplicate_operation, "c.dll");
-    CHECK(has_warning(interpreter.warnings(), "duplicate operation registration"));
-
-    OperationPluginSet wrong_type;
-    CHECK(wrong_type.add(OperationRegistration{
-        "plugin-a", "test.thing",
-        ExtensionDeclaration{"test wrong", "wrong", &parse_wrong_type, &translate_test},
-        nullptr}));
-    interpreter.merge(wrong_type, "wrong.dll");
-    const std::vector<std::string> wrong_words{"test", "wrong"};
-    const auto wrong = interpreter.parse_operation(wrong_words);
-    CHECK(wrong.has_value() && !wrong->has_value());
-    if (wrong.has_value() && !wrong->has_value()) {
-        CHECK(wrong->error().code == "bad-operation");
-    }
-
-    OperationPluginSet throwing;
-    CHECK(throwing.add(OperationRegistration{
-        "plugin-a", "test.thing",
-        ExtensionDeclaration{"test throw", "throw", &parse_throws, &translate_test}, nullptr}));
-    interpreter.merge(throwing, "throw.dll");
-    const std::vector<std::string> throw_words{"test", "throw"};
-    const auto thrown = interpreter.parse_operation(throw_words);
-    CHECK(thrown.has_value() && !thrown->has_value());
-    if (thrown.has_value() && !thrown->has_value()) {
-        CHECK(thrown->error().code == "parse");
-    }
+    CHECK(has_warning(interpreter.warnings(),
+                      "duplicate operation handler"));
 
     OperationPluginSet unknown_type;
     CHECK(unknown_type.add(OperationRegistration{
         "plugin-a", "missing.type",
-        ExtensionDeclaration{"test missing", "missing", &parse_test, &translate_test},
-        nullptr}));
+        {{ir::OperationKind::Move, &handle}}}));
     interpreter.merge(unknown_type, "missing.dll");
     CHECK(has_warning(interpreter.warnings(), "unregistered type"));
-    CHECK(!interpreter.has_operation_phrase("test missing"));
 
     return failures == 0 ? 0 : 1;
 }

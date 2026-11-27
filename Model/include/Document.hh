@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <generator>
 #include <optional>
 #include <span>
 #include <string>
@@ -60,9 +61,13 @@ public:
     // Resolving a `#<handle>` needs only the answer, not a relatively large payload copy.
     bool has_node(Id id) const;
 
+    // Whether the node currently visible at the checkout has an older retained version.
+    // This is the storage-level change predicate; it does not inspect descendants.
+    bool has_previous_version(Id id) const;
+
     // The children of a node, in document order. Empty for a handle that holds
     // no node.
-    std::vector<Id> children(Id parent) const;
+    std::generator<Id> children(Id parent) const;
 
     // The node a node sits inside, or nothing for the root, which sits inside
     // nothing. A command about order or about a level needs this: what `front` moves
@@ -184,7 +189,7 @@ public:
     // a later instruction can name a node an earlier instruction created.
     Id root() const;
     std::optional<Node> node(Id id) const;
-    std::vector<Id> children(Id parent) const;
+    std::generator<Id> children(Id parent) const;
     std::optional<Id> parent(Id node) const;
     std::optional<Id> find(std::string_view svg_id) const;
 

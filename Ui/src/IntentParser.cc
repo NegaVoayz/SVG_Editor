@@ -82,6 +82,10 @@ Request parse_tokens(std::span<const std::string> words, const CoreCommandRegist
     try {
         if (words.empty()) throw ParseFailed{"an empty instruction"};
         if (const CoreCommand* command = commands.find(words.front())) {
+            if (command->read == nullptr) {
+                throw ParseFailed{"error: " + quoted(words.front()) +
+                                  " requires the read-command flow"};
+            }
             const Words copy{words.begin(), words.end()};
             return command->read(copy);
         }

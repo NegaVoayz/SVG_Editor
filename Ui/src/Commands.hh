@@ -26,3 +26,4 @@ void register_checkout_command(CoreCommandRegistry& commands);
 void register_init_command(CoreCommandRegistry& commands);
 void register_read_command(CoreCommandRegistry& commands);
 void register_save_command(CoreCommandRegistry& commands);
+void register_dir_command(CoreCommandRegistry& commands);
