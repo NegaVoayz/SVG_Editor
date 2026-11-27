@@ -8,9 +8,11 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "Document.hh"
 #include "Editor.hh"
@@ -21,6 +23,10 @@
 namespace {
 
 int failures = 0;
+
+std::vector<Id> child_ids(const Document& document, Id parent) {
+    return document.children(parent) | std::ranges::to<std::vector<Id>>();
+}
 
 // The view vocabulary deliberately cannot expose Model's storage links.
 static_assert(!Linked<ElementShape>);
@@ -92,6 +98,56 @@ std::optional<TouchedKind> kind_of(const TouchedNodes& touched, Id id) {
     return std::nullopt;
 }
 
+// The backend exposes one level at a time. Pipeline tests retain their whole-tree
+// assertions by explicitly walking those two read intents here.
+Outcome show_tree(Planner& planner, const NodeRef& start) {
+    const Outcome shown = planner.dispatch(Show{start});
+    if (!shown.ok()) return shown;
+    const auto* root = std::get_if<NodeView>(&shown.view());
+    if (root == nullptr || !std::holds_alternative<ElementShape>(root->shape)) {
+        return refused(Kind::View, fault::InternalError{});
+    }
+
+    TreeView tree;
+    Outcome failure = shown;
+    const auto append = [&](auto&& self, Id node, const NodeShape& shape,
+                            const std::string& text, Transform transform,
+                            std::size_t depth, bool last) -> bool {
+        if (!std::holds_alternative<ElementShape>(shape)) return true;
+        tree.rows.push_back(TreeRow{
+            depth, last, node, std::get<ElementShape>(shape), text, transform});
+
+        const Outcome children =
+            planner.dispatch(ShowChildren{NodeRef{HandleRef{node}}});
+        if (!children.ok()) {
+            failure = children;
+            return false;
+        }
+        const auto* view = std::get_if<ChildrenView>(&children.view());
+        if (view == nullptr) return true;
+        std::vector<const ChildView*> elements;
+        for (const ChildView& child : view->children) {
+            if (std::holds_alternative<ElementShape>(child.shape)) {
+                elements.push_back(&child);
+            }
+        }
+        for (std::size_t index = 0; index < elements.size(); ++index) {
+            const ChildView& child = *elements[index];
+            if (!self(self, child.node, child.shape, child.text,
+                      child.transform, depth + 1,
+                      index + 1 == elements.size())) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!append(append, root->node, root->shape, root->text, root->transform,
+                0, true)) {
+        return failure;
+    }
+    return viewed(Kind::View, View{std::move(tree)});
+}
+
 std::optional<Color> fill_of(const ElementShape& element) {
     const std::optional<Paint>& paint = element.paint_attr.fill;
     if (!paint || !std::holds_alternative<Color>(*paint)) return std::nullopt;
@@ -110,22 +166,18 @@ int main() {
 
     // Before `init` or `read` there is no root, so every route that needs a document
     // refuses with the same sentence.
-    const Outcome before_init = planner.dispatch(ShowTree{});
+    const Outcome before_init = show_tree(planner, RootRef{});
     CHECK(!before_init.ok());
+    CHECK(!planner.dispatch(ShowChildren{RootRef{}}).ok());
     CHECK(before_init.kind == Kind::View);
     CHECK(refused_with<fault::NoDocument>(before_init));
+    CHECK(refused_with<fault::NoDocument>(
+        planner.dispatch(HasChanged{SvgIdRef{"nothing"}})));
     const Outcome change_before_init = planner.dispatch(Create{CreateGroup{"early"}});
     CHECK(!change_before_init.ok());
     CHECK(change_before_init.kind == Kind::Change);
     CHECK(refused_with<fault::NoDocument>(change_before_init));
     CHECK(refused_with<fault::NoDocument>(planner.dispatch(Save{std::nullopt})));
-    const Outcome early_zoom = planner.dispatch(Zoom{2.0F});
-    CHECK(early_zoom.ok());
-    CHECK(early_zoom.kind == Kind::View);
-    CHECK(std::holds_alternative<ZoomView>(early_zoom.view()));
-    if (std::holds_alternative<ZoomView>(early_zoom.view())) {
-        CHECK(std::get<ZoomView>(early_zoom.view()).factor == 2.0F);
-    }
     CHECK(!document.has_document());
 
     // `read` is allowed without a document; a read that fails leaves the absence alone.
@@ -144,16 +196,6 @@ int main() {
 
     // `init` is the context instruction that makes the first root.
     CHECK(planner.dispatch(Init{}).ok());
-    const std::size_t zoom_position = document.position();
-    const std::size_t zoom_depth = document.depth();
-    const Outcome reset_zoom = planner.dispatch(Zoom{1.25F});
-    CHECK(reset_zoom.ok());
-    if (std::holds_alternative<ZoomView>(reset_zoom.view())) {
-        CHECK(std::get<ZoomView>(reset_zoom.view()).factor == 1.25F);
-    }
-    CHECK(document.position() == zoom_position);
-    CHECK(document.depth() == zoom_depth);
-    CHECK(refused_with<fault::ZoomFactorNotPositive>(planner.dispatch(Zoom{0.0F})));
     const Outcome undo_at_init = planner.dispatch(Undo{});
     CHECK(!undo_at_init.ok());
     CHECK(refused_with<fault::UndoAfterIo>(undo_at_init));
@@ -170,7 +212,7 @@ int main() {
     CHECK(document.find("negative") == std::nullopt);
 
     // a view is served by reading the tree and hands back what it read
-    const Outcome empty_view = planner.dispatch(ShowTree{});
+    const Outcome empty_view = show_tree(planner, RootRef{});
     CHECK(empty_view.ok());
     CHECK(empty_view.kind == Kind::View);
     CHECK(std::holds_alternative<TreeView>(empty_view.view()));
@@ -186,13 +228,33 @@ int main() {
     CHECK(created.ok());
     CHECK(created.kind == Kind::Change);
     CHECK(happened_with<event::Created>(created));
-    CHECK(document.children(document.root()).size() == 1);
+    CHECK(child_ids(document, document.root()).size() == 1);
     CHECK(document.find("layer").has_value());
+    const std::size_t depth_before_change_check = document.depth();
+    const Outcome new_layer_change =
+        planner.dispatch(HasChanged{SvgIdRef{"layer"}});
+    CHECK(new_layer_change.ok());
+    CHECK(new_layer_change.kind == Kind::View);
+    if (std::holds_alternative<ChangeView>(new_layer_change.view())) {
+        const ChangeView& change = std::get<ChangeView>(new_layer_change.view());
+        CHECK(!change.changed);
+        CHECK(std::holds_alternative<SvgIdRef>(change.node));
+    }
+    CHECK(document.depth() == depth_before_change_check);
 
     const Outcome shape = planner.dispatch(
         Create{CreateRect{"box", units(0), units(0), units(10), units(10), Color{Color::RGB{255, 0, 0}}}});
     CHECK(shape.ok());
-    CHECK(document.children(document.root()).size() == 2);
+    CHECK(child_ids(document, document.root()).size() == 2);
+    const Outcome root_children = planner.dispatch(ShowChildren{RootRef{}});
+    CHECK(root_children.ok());
+    CHECK(std::holds_alternative<ChildrenView>(root_children.view()));
+    if (std::holds_alternative<ChildrenView>(root_children.view())) {
+        const ChildrenView& view = std::get<ChildrenView>(root_children.view());
+        CHECK(view.children.size() == 2);
+        CHECK(view.children[0].node == document.find("layer"));
+        CHECK(view.children[1].node == document.find("box"));
+    }
 
     // addto re-parents the shape, and move only changes its geometry
     const Outcome attached = planner.dispatch(AddTo{SvgIdRef{"layer"}, SvgIdRef{"box"}});
@@ -200,6 +262,15 @@ int main() {
     const Outcome moved =
         planner.dispatch(Move{SvgIdRef{"box"}, units(5), units(5), EditTarget::Params, EditScope::Restrict});
     CHECK(moved.ok());
+    const std::size_t depth_before_changed_box = document.depth();
+    const Outcome changed_box = planner.dispatch(HasChanged{SvgIdRef{"box"}});
+    CHECK(changed_box.ok());
+    if (std::holds_alternative<ChangeView>(changed_box.view())) {
+        CHECK(std::get<ChangeView>(changed_box.view()).changed);
+    }
+    CHECK(document.depth() == depth_before_changed_box);
+    CHECK(refused_with<fault::MissingShape>(
+        planner.dispatch(HasChanged{SvgIdRef{"nothing"}})));
 
     const Outcome found = planner.dispatch(Show{SvgIdRef{"layer"}});
     CHECK(found.ok());
@@ -221,7 +292,7 @@ int main() {
     CHECK(!planner.dispatch(Show{SvgIdRef{"nothing"}}).ok());
 
     // the tree view is the tree: a row per node, with its depth and its payload
-    const Outcome tree = planner.dispatch(ShowTree{});
+    const Outcome tree = show_tree(planner, RootRef{});
     CHECK(tree.ok());
     CHECK(std::holds_alternative<TreeView>(tree.view()));
     if (std::holds_alternative<TreeView>(tree.view())) {
@@ -238,7 +309,7 @@ int main() {
     }
 
     // and a subtree view is rooted where it was asked to be
-    const Outcome inside_layer = planner.dispatch(ShowTree{SvgIdRef{"layer"}});
+    const Outcome inside_layer = show_tree(planner, SvgIdRef{"layer"});
     CHECK(inside_layer.ok());
     if (std::holds_alternative<TreeView>(inside_layer.view())) {
         const std::vector<TreeRow>& rows = std::get<TreeView>(inside_layer.view()).rows;
@@ -246,7 +317,7 @@ int main() {
         CHECK(rows[0].node == document.find("layer"));
         CHECK(rows[0].depth == 0);
     }
-    CHECK(!planner.dispatch(ShowTree{SvgIdRef{"nothing"}}).ok());
+    CHECK(!show_tree(planner, SvgIdRef{"nothing"}).ok());
 
     const std::optional<ElementShape> box_row = node_in(tree, "box");
     CHECK(box_row.has_value());
@@ -266,7 +337,7 @@ int main() {
     // put the shape under the group, then the create that made it.
     CHECK(planner.dispatch(Undo{}).ok());
     CHECK(planner.dispatch(Undo{}).ok());
-    CHECK(document.children(document.root()).size() == 2);
+    CHECK(child_ids(document, document.root()).size() == 2);
     const std::optional<Id> box_before_undo = document.find("box");
     const Outcome undo_create = planner.dispatch(Undo{});
     CHECK(undo_create.ok());
@@ -278,7 +349,7 @@ int main() {
         if (undone.original) CHECK(std::holds_alternative<event::Created>(*undone.original));
     }
     CHECK(document.find("box") == std::nullopt);
-    CHECK(document.children(document.root()).size() == 1);
+    CHECK(child_ids(document, document.root()).size() == 1);
 
     const Outcome redo_create = planner.dispatch(Redo{});
     CHECK(redo_create.ok());
@@ -290,7 +361,7 @@ int main() {
     }
     CHECK(document.find("layer").has_value());
     CHECK(document.find("box").has_value());
-    CHECK(document.children(document.root()).size() == 2);
+    CHECK(child_ids(document, document.root()).size() == 2);
 
     // a context change is the Model's file layer: a missing file and a file that is not
     // valid SVG are both refused as structured context failures
@@ -319,7 +390,7 @@ int main() {
     const Outcome not_a_container = planner.dispatch(AddTo{SvgIdRef{"box"}, SvgIdRef{"layer"}});
     CHECK(!not_a_container.ok());
     CHECK(refused_with<fault::NotContainer>(not_a_container));
-    CHECK(document.children(document.root()).size() == 2);
+    CHECK(child_ids(document, document.root()).size() == 2);
 
     const Outcome missing_container = planner.dispatch(Create{CreateGroup{"in_missing", SvgIdRef{"node9"}}});
     CHECK(!missing_container.ok());
@@ -367,7 +438,7 @@ int main() {
         CHECK(result.nodes == 1);
     }
     CHECK(planner.dispatch(Move{SvgIdRef{"layer"}, units(1), units(1)}).ok());
-    const Outcome after_moves = planner.dispatch(ShowTree{});
+    const Outcome after_moves = show_tree(planner, RootRef{});
     const std::optional<ElementShape> moved_layer = node_in(after_moves, "layer");
     CHECK(moved_layer.has_value());
     const std::optional<Transform> moved_layer_transform = transform_in(after_moves, "layer");
@@ -385,7 +456,7 @@ int main() {
 
     CHECK(planner.dispatch(Undo{}).ok());
     CHECK(planner.dispatch(Undo{}).ok());
-    const Outcome after_both = planner.dispatch(ShowTree{});
+    const Outcome after_both = show_tree(planner, RootRef{});
     const std::optional<ElementShape> never_moved = node_in(after_both, "box");
     CHECK(never_moved.has_value());
     if (never_moved) {
@@ -581,7 +652,7 @@ int main() {
     CHECK(!inch_into_metric.ok());
     CHECK(refused_with<fault::IncompatibleLengths>(inch_into_metric));
 
-    const Outcome converted = planner.dispatch(ShowTree{});
+    const Outcome converted = show_tree(planner, RootRef{});
     const std::optional<ElementShape> ruler_row = node_in(converted, "ruler");
     CHECK(ruler_row.has_value());
     if (ruler_row) {
@@ -630,7 +701,7 @@ int main() {
     const std::optional<Id> title = document.find("title");
     CHECK(title.has_value());
     if (title) {
-        const std::vector<Id> inside = document.children(*title);
+        const std::vector<Id> inside = child_ids(document, *title);
         CHECK(inside.size() == 1);
         if (inside.size() == 1) {
             const std::optional<Node> content = document.node(inside.front());
@@ -671,7 +742,7 @@ int main() {
         CHECK(result.mode == EditMode::Cascade);
         CHECK(result.nodes >= 1);
     }
-    const Outcome after_scale = planner.dispatch(ShowTree{});
+    const Outcome after_scale = show_tree(planner, RootRef{});
     const std::optional<ElementShape> grown_layer = node_in(after_scale, "layer");
     CHECK(grown_layer.has_value());
     const std::optional<Transform> grown_layer_transform = transform_in(after_scale, "layer");
@@ -688,7 +759,7 @@ int main() {
     }
     CHECK(planner.dispatch(Undo{}).ok());
     {
-        const Outcome back = planner.dispatch(ShowTree{});
+        const Outcome back = show_tree(planner, RootRef{});
         const std::optional<ElementShape> plain_layer = node_in(back, "layer");
         CHECK(plain_layer.has_value());
         const std::optional<Transform> plain_layer_transform = transform_in(back, "layer");
@@ -755,7 +826,7 @@ int main() {
     if (dot) {
         CHECK(planner.dispatch(Set{SetStrokeWidth{SvgIdRef{"c1"}, units(2)}}).ok());
         CHECK(planner.dispatch(ScaleBy{SvgIdRef{"c1"}, 3.0F, EditTarget::Params, EditScope::Restrict}).ok());
-        const Outcome after_growth = planner.dispatch(ShowTree{});
+        const Outcome after_growth = show_tree(planner, RootRef{});
         const std::optional<ElementShape> grown_dot = node_in(after_growth, "c1");
         CHECK(grown_dot.has_value());
         if (grown_dot) {
@@ -790,13 +861,14 @@ int main() {
     if (box_node) level = document.parent(*box_node);
     CHECK(level.has_value());
     if (box_node && ruler_node && level) {
-        const std::vector<Id> before = document.children(*level);
+        const std::vector<Id> before = child_ids(document, *level);
         CHECK(planner.dispatch(Group{"pair", {SvgIdRef{"box"}, SvgIdRef{"ruler"}}}).ok());
         const std::optional<Id> pair = document.find("pair");
         CHECK(pair.has_value());
         if (pair) {
             CHECK(document.parent(*pair) == level);
-            CHECK(document.children(*pair) == std::vector<Id>({*box_node, *ruler_node}));
+            CHECK(child_ids(document, *pair) ==
+                  std::vector<Id>({*box_node, *ruler_node}));
             CHECK(document.parent(*box_node) == pair);
             CHECK(document.parent(*ruler_node) == pair);
 
@@ -811,7 +883,7 @@ int main() {
                 if (sibling == *ruler_node) continue;
                 with_group.push_back(sibling);
             }
-            CHECK(document.children(*level) == with_group);
+            CHECK(child_ids(document, *level) == with_group);
 
             // ungroup gives the members back the group's place, keeping their own
             // order, and the node that stood after the group still stands after them
@@ -826,17 +898,17 @@ int main() {
                 }
                 released.push_back(sibling);
             }
-            CHECK(document.children(*level) == released);
+            CHECK(child_ids(document, *level) == released);
         }
     }
 
     // SVG paints later children on top, so the last child is the front.
     if (box_node && level) {
         CHECK(happened_with<event::MovedToFront>(planner.dispatch(Front{SvgIdRef{"box"}})));
-        CHECK(document.children(*level).back() == *box_node);
+        CHECK(child_ids(document, *level).back() == *box_node);
         CHECK(happened_with<event::AlreadyFront>(planner.dispatch(Front{SvgIdRef{"box"}})));
         CHECK(happened_with<event::MovedToBack>(planner.dispatch(Back{SvgIdRef{"box"}})));
-        CHECK(document.children(*level).front() == *box_node);
+        CHECK(child_ids(document, *level).front() == *box_node);
         CHECK(happened_with<event::AlreadyBack>(planner.dispatch(Back{SvgIdRef{"box"}})));
     }
     const Outcome rootless_order = planner.dispatch(Back{RootRef{}});
@@ -963,7 +1035,7 @@ int main() {
         CHECK(std::get<NodeView>(reworded.view()).text == "hello again");
     }
     if (title) {
-        const std::vector<Id> inside = document.children(*title);
+        const std::vector<Id> inside = child_ids(document, *title);
         CHECK(inside.size() == 1);
         if (inside.size() == 1) {
             CHECK(planner.dispatch(Set{SetText{HandleRef{inside.front()}, "direct words"}}).ok());
@@ -1061,7 +1133,7 @@ int main() {
         Init{maybe_length_percentage(Length{400.0F, Length::Unit::UserUnit}), Unset{}});
     CHECK(fresh.ok());
     CHECK(fresh.kind == Kind::Context);
-    CHECK(document.children(document.root()).empty());
+    CHECK(child_ids(document, document.root()).empty());
     CHECK(document.find("box") == std::nullopt);
     CHECK(document.depth() == 0);
     CHECK(!document.can_undo());
@@ -1148,7 +1220,7 @@ int main() {
             CHECK(moved.mode == EditMode::Transform);
             CHECK(moved.nodes == 1);
         }
-        const Outcome after_default = turned_planner.dispatch(ShowTree{});
+        const Outcome after_default = show_tree(turned_planner, RootRef{});
         const std::optional<Transform> turned_transform = transform_in(after_default, "turned");
         CHECK(turned_transform.has_value());
         if (turned_transform) {
@@ -1500,6 +1572,47 @@ int main() {
             CHECK(checkout.timeline.limit == Editor::default_history_limit);
             CHECK(checkout.timeline.entries.get().size() == Editor::default_history_limit + 6);
         }
+    }
+
+    // A structural edit is attributed to every stored row whose payload changed. Moving
+    // the back child to the front rewrites its links, both neighbours, and the root's
+    // child-list endpoints, so all three rows have a retained predecessor.
+    {
+        Document edge_document;
+        Editor edge_editor(edge_document);
+        FileSystem edge_files(edge_document);
+        Planner edge_planner(edge_document, edge_editor, edge_files);
+        CHECK(edge_planner.dispatch(Init{}).ok());
+        CHECK(edge_planner
+                  .dispatch(Create{CreateGroup{"first-child"}})
+                  .ok());
+        CHECK(edge_planner
+                  .dispatch(Create{CreateGroup{"second-child"}})
+                  .ok());
+        CHECK(edge_planner.dispatch(Front{SvgIdRef{"first-child"}}).ok());
+
+        for (const std::string_view id :
+             {"first-child", "second-child", "svg"}) {
+            const NodeRef reference =
+                id == "svg" ? NodeRef{RootRef{}} : NodeRef{SvgIdRef{std::string{id}}};
+            const Outcome change = edge_planner.dispatch(HasChanged{reference});
+            CHECK(change.ok());
+            if (std::holds_alternative<ChangeView>(change.view())) {
+                CHECK(std::get<ChangeView>(change.view()).changed);
+            }
+        }
+
+        edge_document.clear_history();
+        const Outcome baseline =
+            edge_planner.dispatch(HasChanged{SvgIdRef{"first-child"}});
+        CHECK(baseline.ok());
+        if (std::holds_alternative<ChangeView>(baseline.view())) {
+            CHECK(!std::get<ChangeView>(baseline.view()).changed);
+        }
+
+        CHECK(edge_planner.dispatch(Delete{SvgIdRef{"first-child"}}).ok());
+        CHECK(refused_with<fault::MissingShape>(
+            edge_planner.dispatch(HasChanged{SvgIdRef{"first-child"}})));
     }
 
     if (failures != 0) {
