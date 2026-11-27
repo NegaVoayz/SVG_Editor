@@ -1,82 +1,112 @@
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "Plugin.hh"
+#include "Read.hh"
 
 namespace {
 
 using namespace svg_editor;
 using namespace svg_editor::plugin;
 
-struct KindCount {
-    std::string_view name;
-    std::size_t count = 0;
+struct StringHash {
+    using is_transparent = void;
+
+    [[nodiscard]] std::size_t operator()(std::string_view value) const noexcept {
+        return std::hash<std::string_view>{}(value);
+    }
 };
 
-std::string stats_text(PluginSession& session) {
-    std::array<KindCount, 8> kinds{{
-        {"rect", 0},
-        {"circle", 0},
-        {"ellipse", 0},
-        {"line", 0},
-        {"polygon", 0},
-        {"text", 0},
-        {"tspan", 0},
-        {"textPath", 0},
-    }};
-    std::size_t total = 0;
-    std::size_t containers = 0;
+template<typename T>
+using StringMap =
+    std::unordered_map<std::string_view, T, StringHash, std::equal_to<>>;
+using StringSet = std::unordered_set<std::string_view, StringHash, std::equal_to<>>;
 
-    const ir::TreeView tree = session.tree();
+const std::array kinds{
+    std::string_view{"rect"},
+    std::string_view{"circle"},
+    std::string_view{"ellipse"},
+    std::string_view{"line"},
+    std::string_view{"polygon"},
+    std::string_view{"text"},
+    std::string_view{"tspan"},
+    std::string_view{"textPath"},
+};
+
+const StringMap<std::size_t>& kind_indices() {
+    static const StringMap<std::size_t> values = [] {
+        StringMap<std::size_t> result;
+        for (std::size_t index = 0; index < kinds.size(); ++index) {
+            result.emplace(kinds[index], index);
+        }
+        return result;
+    }();
+    return values;
+}
+
+const StringSet& container_kinds() {
+    static const StringSet values{"g", "defs", "symbol", "switch", "svg"};
+    return values;
+}
+
+std::string stats_text(const ir::TreeView& tree) {
+    std::array<std::size_t, kinds.size()> counts{};
+    std::size_t total = 0;
+    std::size_t container_count = 0;
+
     for (const ir::TreeRow& row : tree.rows) {
         if (row.depth == 0) continue;
-        if (row.entity.display_name == "g" || row.entity.display_name == "defs" ||
-            row.entity.display_name == "symbol" || row.entity.display_name == "switch" ||
-            row.entity.display_name == "svg") {
-            ++containers;
+        if (container_kinds().contains(row.entity.display_name)) {
+            ++container_count;
             continue;
         }
-        for (KindCount& kind : kinds) {
-            if (kind.name == row.entity.display_name) {
-                ++kind.count;
-                ++total;
-                break;
-            }
-        }
+        const auto index = kind_indices().find(row.entity.display_name);
+        if (index == kind_indices().end()) continue;
+        ++counts[index->second];
+        ++total;
     }
 
     std::string text;
-    for (const KindCount& kind : kinds) {
-        if (kind.count == 0) continue;
+    for (std::size_t index = 0; index < kinds.size(); ++index) {
+        if (counts[index] == 0) continue;
         if (!text.empty()) text += "  ";
-        text += kind.name;
+        text += kinds[index];
         text += ": ";
-        text += std::to_string(kind.count);
+        text += std::to_string(counts[index]);
     }
     if (!text.empty()) text += "  ";
     text += "(total " + std::to_string(total) + ", containers " +
-            std::to_string(containers) + ")";
+            std::to_string(container_count) + ")";
     return text;
 }
 
-ir::Result stats(ParsedCommandView command, PluginSession& session) {
+CommandResult stats(ParsedCommandView command, ir::ReadFlow& flow) {
     if (!command.arguments().empty()) {
         return ir::Result{
-            ir::ResultKind::View,
+            ir::ResultKind::Unknown,
             ir::Failure{"stats", "usage", "stats takes no operands"}};
     }
-    if (!session.has_document()) {
+    const ir::Result tree = ir::read_tree(flow);
+    if (!tree.ok()) return tree;
+    const auto* view = std::get_if<ir::View>(&tree.result);
+    if (view == nullptr) {
         return ir::Result{
-            ir::ResultKind::View,
-            ir::Failure{"", "no-document",
-                        "no document. use 'init' or 'read' first"}};
+            ir::ResultKind::Unknown,
+            ir::Failure{"stats", "internal", "tree query returned no view"}};
     }
-    return ir::Result{
-        ir::ResultKind::View,
-        ir::View{ir::TextValue{stats_text(session)}}};
+    const auto* tree_view = std::get_if<ir::TreeView>(view);
+    if (tree_view == nullptr) {
+        return ir::Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{"stats", "internal", "tree query returned the wrong view"}};
+    }
+    return CommandOutput{stats_text(*tree_view)};
 }
 
 }  // namespace
@@ -87,7 +117,7 @@ SVG_EDITOR_PLUGIN_EXPORT std::uint32_t svg_editor_plugin_abi_version() {
 
 SVG_EDITOR_PLUGIN_EXPORT void svg_editor_register_commands(
     svg_editor::plugin::CommandSet& commands) {
-    if (!commands.add("stats", "count elements by kind", EffectHint::Reads, &stats)) {
+    if (!commands.add("stats", "count elements by kind", &stats)) {
         throw std::runtime_error("could not register stats");
     }
 }
