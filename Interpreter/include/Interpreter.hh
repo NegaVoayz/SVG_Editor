@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -67,21 +68,25 @@ public:
 private:
     friend class svg_editor::plugin::PluginRuntime;
 
-    class ReadSession final : public ir::ReadFlow {
-    public:
-        explicit ReadSession(Interpreter& interpreter) : interpreter_(interpreter) {}
-        Result execute(const ir::Operation& operation) override;
+    struct ReadSession {
+        explicit ReadSession(Interpreter& interpreter) : interpreter(interpreter) {}
+        Result execute(const ir::Operation& operation);
+        static Result callback(void* context, const ir::Operation& operation) {
+            return static_cast<ReadSession*>(context)->execute(operation);
+        }
 
-    private:
-        Interpreter& interpreter_;
+        Interpreter& interpreter;
+        std::optional<Result> failure_;
     };
 
-    class FlowSession final : public ir::Flow {
-    public:
+    struct FlowSession {
         FlowSession(Interpreter& interpreter, bool writable, bool allow_hidden = false)
             : interpreter_(interpreter), writable_(writable), allow_hidden_(allow_hidden) {}
-        Result execute(const ir::Operation& operation) override;
-        [[nodiscard]] bool writable() const override { return writable_; }
+        Result execute(const ir::Operation& operation);
+        static Result callback(void* context, const ir::Operation& operation) {
+            return static_cast<FlowSession*>(context)->execute(operation);
+        }
+        [[nodiscard]] bool writable() const { return writable_; }
         [[nodiscard]] bool allow_hidden() const { return allow_hidden_; }
         [[nodiscard]] bool failed() const { return failure_.has_value(); }
         [[nodiscard]] const Result& failure() const { return *failure_; }
@@ -100,37 +105,61 @@ private:
 
     CommandResult commit_command_result(CommandResult result, FlowSession& flow);
 
-    class ProjectorFlow final : public ReadIntentFlow {
-    public:
-        explicit ProjectorFlow(Interpreter& interpreter)
+    struct ProjectorState {
+        explicit ProjectorState(Interpreter& interpreter)
             : interpreter_(interpreter) {}
 
-        Outcome execute(const ReadIntent& intent) override;
+        template<intent::FlowReadIntent Intent>
+        Outcome execute(const Intent& intent) {
+            return interpreter_.planner_.dispatch(intent);
+        }
 
     private:
         Interpreter& interpreter_;
     };
 
-    class IntentSession final : public IntentFlow {
-    public:
+    struct IntentSession {
         IntentSession(Interpreter& interpreter, FlowSession& flow)
             : interpreter_(interpreter), flow_(flow) {}
 
-        Outcome execute(const ReadIntent& intent) override;
-        Outcome execute(const TreeIntent& intent) override;
-        [[nodiscard]] std::optional<Result> last_result() const override {
-            return last_result_;
+        template<intent::FlowReadIntent Intent>
+        Outcome execute(const Intent& intent) {
+            Outcome outcome = interpreter_.planner_.dispatch(intent);
+            if (!outcome.ok()) record_failure(outcome);
+            return outcome;
         }
-        [[nodiscard]] bool has_failure() const { return has_failure_; }
-        [[nodiscard]] const Result& failure() const { return failure_; }
+
+        template<intent::TreeIntent Intent>
+        Outcome execute(const Intent& intent) {
+            Outcome outcome = interpreter_.planner_.dispatch_staged(intent);
+            if (!outcome.ok()) {
+                record_failure(outcome);
+                return outcome;
+            }
+
+            interpreter_.invalidate_projection();
+            last_result_ = interpreter_.from_backend(outcome);
+            interpreter_.record_write(outcome, flow_);
+            return outcome;
+        }
+
+        [[nodiscard]] std::optional<Result> last_result() const;
+        [[nodiscard]] bool has_failure() const;
+        [[nodiscard]] const Result& failure() const;
 
     private:
+        void record_failure(const Outcome& outcome);
+
         Interpreter& interpreter_;
         FlowSession& flow_;
-        bool has_failure_ = false;
-        Result failure_;
+        std::optional<Result> failure_;
         std::optional<Result> last_result_;
     };
+
+    static_assert(!std::is_polymorphic_v<ReadSession>);
+    static_assert(!std::is_polymorphic_v<FlowSession>);
+    static_assert(!std::is_polymorphic_v<ProjectorState>);
+    static_assert(!std::is_polymorphic_v<IntentSession>);
 
     struct IndexedEntity {
         Id node = no_id;
@@ -204,26 +233,19 @@ private:
     Result invoke_typed_handler(const ir::Operation& operation,
                                 FlowSession& flow,
                                 const ResolvedTypedTarget& resolved);
-    Result dispatch_core(const ir::Operation& operation, FlowSession& flow);
     Result dispatch_primitive(const ir::Operation& operation, FlowSession& flow);
+    Result dispatch_create(const ir::CreateNode& create, FlowSession& flow);
     Result dispatch_show(const ir::Show& show, FlowSession& flow);
     Result dispatch_brief(const ir::Brief& brief, FlowSession& flow);
-    Result dispatch_intent(const Intent& intent, FlowSession& flow, bool counts_as_write,
-                           bool allow_hidden);
-    std::optional<Result> hidden_reference(const Intent& intent);
     void record_write(const Outcome& outcome, FlowSession& flow);
-    Result dispatch_children(const ir::ShowChildren& children,
-                             const Intent& intent);
+    Result dispatch_children(const ir::ShowChildren& children, FlowSession& flow);
     Result dispatch_primitive_property(const ir::PropertyRef& property, FlowSession& flow);
-    Result dispatch_write_property(const ir::WriteProperty& property, FlowSession& flow);
-    Result dispatch_model_kind(const ir::WriteProperty& property, Id node,
-                               FlowSession& flow);
     std::optional<Id> property_node(const ir::PropertyRef& property,
                                     bool allow_hidden);
     Result dispatch_read_property(const ir::PropertyRef& property);
     Result execute_read(const ir::Operation& operation);
     Result from_backend(const Outcome& outcome);
-    std::optional<Intent> translate_operation(const ir::Operation& operation);
+
     std::optional<NodeRef> backend_ref(const ir::EntityRef& reference) const;
     std::optional<Id> resolve_raw_entity(const ir::EntityRef& reference) const;
     std::expected<std::optional<Id>, ir::Failure> resolve_entity(
@@ -236,7 +258,7 @@ private:
     void invalidate_projection() { projection_cache_.reset(); }
     std::expected<ProjectedEntity, ir::Failure> project_entity(
         Id node, const Node& payload, const ir::Entity& standard,
-        ProjectorFlow& session);
+        ReadIntentFlow& session);
     ir::Entity standard_projection(Id node);
     ir::Entity standard_projection(Id node, const Node& payload);
     std::optional<ir::Value> standard_property(Id node, std::string_view name);

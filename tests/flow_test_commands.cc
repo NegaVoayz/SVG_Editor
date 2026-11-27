@@ -25,7 +25,7 @@ std::optional<ElementShape> element_shape(const Outcome& outcome) {
 
 std::optional<std::string> staged_class(IntentFlow& intents,
                                         const NodeRef& node) {
-    const Outcome read = intents.execute(ReadIntent{Show{node}});
+    const Outcome read = intents.execute(Show{node});
     if (!read.ok()) return std::nullopt;
     const std::optional<ElementShape> shape = element_shape(read);
     if (!shape) return std::nullopt;
@@ -35,7 +35,7 @@ std::optional<std::string> staged_class(IntentFlow& intents,
 std::optional<ir::Result> write_class(IntentFlow& intents,
                                       const NodeRef& node) {
     const Outcome outcome =
-        intents.execute(TreeIntent{SetClass{node, "flow-moved"}});
+        intents.execute(Set<svg_editor::edit_field::Class>{node, "flow-moved"});
     if (outcome.ok()) return std::nullopt;
     return failure("write", "first intent failed");
 }
@@ -50,7 +50,7 @@ std::optional<ir::Result> verify_class(IntentFlow& intents,
 std::optional<ir::Result> write_opacity(IntentFlow& intents,
                                         const NodeRef& node) {
     const Outcome outcome =
-        intents.execute(TreeIntent{SetOpacity{node, 0.5F}});
+        intents.execute(Set<svg_editor::edit_field::Opacity>{node, 0.5F});
     if (outcome.ok()) return std::nullopt;
     return failure("write", "second intent failed");
 }
@@ -63,61 +63,70 @@ std::optional<ir::Result> first_failure(
     return std::nullopt;
 }
 
-ir::Result say_write(ir::Flow& flow) {
+ir::Result say_write(ir::Flow& flow, IntentFlow& intents) {
     const ir::Result fill = flow.execute(
         ir::ReadProperty{ir::PropertyRef{"paint", "fill"}});
     if (!fill.ok()) return fill;
-    return dynamic_write(flow, [](ir::Flow& target) {
+    return dynamic_write(flow, [&intents](ir::Flow& target) {
+        const NodeRef node{SvgIdRef{"paint-color"}};
         return submit(target, ir::CreateNode{"paint-color", "svg:text"}) &&
-               submit(target, ir::WriteProperty{{"paint-color", "x"},
-                                                units(0.0F)}) &&
-               submit(target,
-                      ir::WriteProperty{{"paint-color", "content"},
-                                        std::string{"green"}});
+               intents.execute(Set<svg_editor::edit_field::X>{node, units(0.0F)}).ok() &&
+               intents.execute(
+                   Set<svg_editor::edit_field::Content>{node, "green"}).ok();
     });
 }
 
-ir::Result nested_file(ir::Flow& flow) {
+ir::Result nested_file(ir::Flow& flow, IntentFlow&) {
     return flow.execute(ir::Read{"unused.svg"});
 }
 
-ir::Result nested_history(ir::Flow& flow) {
+ir::Result nested_history(ir::Flow& flow, IntentFlow&) {
     return flow.execute(ir::Undo{});
 }
 
-ir::Result exception_scenario(ir::Flow& flow) {
+ir::Result exception_scenario(ir::Flow& flow, IntentFlow&) {
     static_cast<void>(flow.execute(ir::CreateNode{"temporary", "svg:g"}));
     throw std::runtime_error("flow exploded");
 }
 
-ir::Result rollback_scenario(ir::Flow& flow) {
+ir::Result rollback_scenario(ir::Flow& flow, IntentFlow&) {
     if (!submit(flow, ir::CreateNode{"temporary", "svg:g"})) {
         return failure("write", "create failed");
     }
-    return flow.execute(ir::WriteProperty{
-        {"temporary", "not-an-attribute"}, std::string{"x"}});
+    return flow.execute(ir::SetProperty{
+        ir::EntityRef::named("temporary"), "not-an-attribute", "x"});
 }
 
-ir::Result poison_scenario(ir::Flow& flow) {
-    static_cast<void>(flow.execute(ir::WriteProperty{
-        {"base", "not-an-attribute"}, std::string{"x"}}));
+ir::Result poison_scenario(ir::Flow& flow, IntentFlow&) {
+    static_cast<void>(flow.execute(ir::SetProperty{
+        ir::EntityRef::named("base"), "not-an-attribute", "x"}));
     static_cast<void>(
         flow.execute(ir::CreateNode{"must-not-commit", "svg:g"}));
     return report("an ignored failure cannot make the flow commit");
 }
 
-ir::Result default_write(ir::Flow& flow) {
+ir::Result intent_rst_scenario(ir::Flow&, IntentFlow& intents) {
+    const Outcome first =
+        intents.execute(Show{NodeRef{SvgIdRef{"missing"}}});
+    if (first.ok()) return failure("rst", "the first read unexpectedly succeeded");
+    const Outcome second = intents.execute(Set<svg_editor::edit_field::Class>{
+        NodeRef{SvgIdRef{"base"}}, "must-not-stick"});
+    intent_rst_observed = !second.ok();
+    return report("the intent flow is closed after its first failure");
+}
+
+ir::Result default_write(ir::Flow& flow, IntentFlow& intents) {
     if (!submit(flow, ir::CreateNode{"branch-five", "svg:g"})) {
         return failure("write", "create failed");
     }
-    if (!submit(flow, ir::WriteProperty{{"branch-five", "class"},
-                                        std::string{"generated"}})) {
+    if (!intents.execute(Set<svg_editor::edit_field::Class>{
+            NodeRef{SvgIdRef{"branch-five"}}, "generated"}).ok()) {
         return failure("write", "write failed");
     }
     return flow.execute(ir::ReadProperty{{"branch-five", "class"}});
 }
 
-using ScenarioAction = ir::Result (*)(ir::Flow&);
+using ScenarioAction = ir::Result (*)(ir::Flow&, IntentFlow&);
 
 struct Scenario {
     std::string_view name;
@@ -125,20 +134,22 @@ struct Scenario {
 };
 
 const Scenario& scenario(std::string_view name) {
-    static const std::array<Scenario, 5> scenarios{{
+    static const std::array<Scenario, 6> scenarios{{
         {"nested-file", &nested_file},
         {"nested-history", &nested_history},
         {"exception", &exception_scenario},
         {"rollback", &rollback_scenario},
         {"poison", &poison_scenario},
+        {"intent-rst", &intent_rst_scenario},
     }};
     return *std::ranges::find_if(
         scenarios, [name](const Scenario& item) { return item.name == name; });
 }
 
 bool known_scenario(std::string_view name) {
-    static constexpr std::array<std::string_view, 5> names{
-        "nested-file", "nested-history", "exception", "rollback", "poison"};
+    static constexpr std::array<std::string_view, 6> names{
+        "nested-file", "nested-history", "exception", "rollback", "poison",
+        "intent-rst"};
     return std::ranges::find(names, name) != names.end();
 }
 
@@ -147,7 +158,7 @@ bool known_scenario(std::string_view name) {
 std::expected<ProjectedEntity, ir::Failure> project_flow(
     ir::EntityRef node, ReadIntentFlow& flow) {
     const Outcome shown =
-        flow.execute(ReadIntent{Show{NodeRef{SvgIdRef{node.id}}}});
+        flow.execute(Show{NodeRef{SvgIdRef{node.id}}});
     if (!shown.ok()) {
         return std::unexpected(ir::Failure{
             "flow-test", "projection-read", "the flow anchor could not be read"});
@@ -196,15 +207,17 @@ CommandResult read_change(ParsedCommandView, ir::ReadFlow& flow) {
     return flow.execute(ir::HasChanged{ir::EntityRef::named("base")});
 }
 
-CommandResult write_flow(ParsedCommandView command, ir::Flow& flow) {
-    if (command.name() == "say") return say_write(flow);
-    const std::string scenario_name = command.arguments().empty()
-                                          ? std::string{}
-                                          : command.arguments().front();
+CommandResult write_flow(ParsedCommandView command, ir::Flow& flow,
+                         interpreter::IntentFlow& intents) {
+    if (command.name() == "say") return say_write(flow, intents);
+    const auto scenario_name = [&] -> std::string {
+        if (command.arguments().empty()) return {};
+        return command.arguments().front();
+    }();
     if (known_scenario(scenario_name)) {
-        return scenario(scenario_name).run(flow);
+        return scenario(scenario_name).run(flow, intents);
     }
-    return default_write(flow);
+    return default_write(flow, intents);
 }
 
 std::expected<ir::Operation, ir::Failure> one_shot(ParsedCommandView) {

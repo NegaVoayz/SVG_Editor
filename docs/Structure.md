@@ -101,7 +101,7 @@ struct Entity {
 
 using Operation =
     std::variant<CreateNode, Delete, Move, ScaleBy, Group, Ungroup, AddTo,
-                 Front, Back, SetProperty, ReadProperty, WriteProperty, Undo,
+                 Front, Back, SetProperty, ReadProperty, Undo,
                  Redo, Checkout, SetCanvas, Init, Show, ShowChildren,
                  ShowHistory, Read, Save, HasChanged, Brief>;
 ```
@@ -197,20 +197,30 @@ After target resolution, the interpreter looks up:
 ```
 
 The handler receives the operation, `TargetContext`, and `IntentFlow`. It translates
-the operation into any number of backend tree intents:
+the operation into any number of backend actions:
 
 ```C++
-using ReadIntent = std::variant<ShowChildren, Show, HasChanged>;
+template<class Field>
+struct Set {
+    static constexpr std::string_view name = Field::name;
+    NodeRef node;
+    typename Field::value_type value;
+};
 
-using TreeIntent =
-    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo,
-                 Front, Back, Set, SetModelKind>;
+template<class Intent>
+Outcome IntentServices::execute(const Intent& intent) const;
 ```
 
 The type handler cannot produce IR. It is the terminal interpreter extension for that
 type operation, not another parser. Re-emitting IR would make the interpreter a
 recursive language engine and allow type plugins to manufacture commands that do not
 exist in the closed frontend vocabulary.
+
+`IntentCatalog` is a compile-time type list, not a runtime aggregate. Each
+`Set<edit_field::X>`, `Set<edit_field::Width>`, and other field action is an ordinary
+type with its own function-pointer slot in `IntentServices`. A missing catalog entry,
+Editor binding, or host callback is a compile-time failure. The production path has no
+virtual functions or vtable dispatch.
 
 The two stream styles serve different needs:
 
@@ -222,22 +232,24 @@ The two stream styles serve different needs:
 There is no `Translation::handled/unsupported`, `Flow::execute_core`, or fallback to
 `base_type`. A missing handler is final.
 
-The first failed Intent is retained by the flow. Later calls return the same failure
-without dispatching, so an ignored nested error still fails and rolls back the enclosing
-command.
+The first failed action closes the flow like a TCP reset. Later calls return the same
+failure without dispatching, so an ignored nested error still fails and rolls back the
+enclosing command.
 
 ## Backend dispatch
 
-The backend remains a closed `variant + std::visit + handle<T>` system:
+The backend keeps `variant + std::visit + handle<T>` for model and IR data, while typed
+actions route through constrained template entry points:
 
 ```C++
+template<class Intent>
 Outcome dispatch(const Intent& intent) {
-    return std::visit([](const auto& value) { return handle(value); },
-                      intent);
+    return handle(intent);
 }
 ```
 
-Planner routes:
+The Planner uses `IntentTraits<T>`; Editor and FileSystem use `handle<T>`
+specializations. It routes:
 
 - views to Model;
 - tree changes to Editor;
@@ -245,8 +257,8 @@ Planner routes:
 - history navigation to Editor/Model.
 
 Editor, FileSystem, and Planner primary templates reject a missing backend handler at
-compile time. The backend `Intent` never contains plugin command text or an open
-extension payload.
+compile time. Backend actions never contain plugin command text or an open extension
+payload.
 
 ## Transactions
 
@@ -278,10 +290,11 @@ The interpreter builds a transient projection index from the current backend tre
    marked during the same DFS that constructs the index. `tree`
    bypasses the virtual replacement and enumerates the raw stored SVG structure.
 
-Projectors use `ReadIntentFlow`, which exposes one-node `Show`, one-level
-`ShowChildren`, and the direct `HasChanged` row check. They cannot write, inspect
-backend handles, or mutate the transaction. `HasChanged` does not remap a virtual type
-or inspect its hidden members.
+Projectors use the concrete `ReadIntentFlow` facade, which exposes one-node `Show`,
+one-level `ShowChildren`, and the direct `HasChanged` row check through a fixed
+function-pointer callback tuple. They cannot write, inspect backend handles, or mutate
+the transaction. `HasChanged` does not remap a virtual type or inspect its hidden
+members.
 
 The frontend has no recursive `ShowTree` operation. `ir::read_tree` is a read-command
 helper that emits raw-projection `Show`, `ShowChildren`, and `Brief` operations;
@@ -371,7 +384,7 @@ The target graph is acyclic. The `layering` test additionally checks:
 | Interpreter | frontend IR and type-specific interpretation become closed backend Intents |
 | Adapter | interpreter projection/result translation; FileSystem XML and directory adapters |
 | Command | UserCommand callbacks and IR operations are requests; flows execute them |
-| Variant dispatch | IR projection, backend Intent, payload, event, refusal |
+| Variant dispatch | IR projection, payload, event, refusal, and other closed data |
 | Strategy/registry | command registry and `(TypeId, OperationKind)` handlers |
 | Decorator | ordered brief generators contribute fragments to one interpreter-owned string |
 | Composite | recursive SVG node/child tree |
@@ -382,14 +395,14 @@ The target graph is acyclic. The `layering` test additionally checks:
 
 | change | where it belongs |
 | --- | --- |
-| new frontend property on a virtual type | descriptor schema, projector, and that type's `SetProperty` handler |
+| new frontend property on a virtual type | descriptor schema, projector, and that type's `SetProperty` handler emitting a concrete `Set<Field>` |
 | new plugin-defined type | namespaced descriptor, group `data-kind` selector, and projector |
 | new plugin-owned command | `UserCommandHandler` registration; parse arguments in the callback |
-| new create form | WriteFn command that emits closed `CreateNode`/property IR |
-| new operation-specific type semantic | register `(TypeId, OperationKind)` and emit TreeIntent values |
+| new create form | WriteFn command that emits closed `CreateNode`/property IR; register the element-to-create callback with the owning type |
+| new operation-specific type semantic | register `(TypeId, OperationKind)` and emit concrete closed actions |
 | new ordinary SVG type | Basic descriptor/projection/create/handlers, plus Model support for a new payload |
 | new closed frontend operation | IR alternative with static metadata; core interpreter branch or type-handler dispatch; tests |
-| new backend-only primitive | Protocol Intent plus Planner/Editor/FileSystem handler; expose it to plugins only through a closed Intent |
+| new backend-only primitive | typed Protocol action plus catalog entry, Planner/Editor/FileSystem handling, and an `IntentServices` callback slot |
 | new node brief decoration | `BriefRegistration` generator for that type; fragments are joined by the interpreter |
 | new human-facing sentence | Ui rendering from typed IR, not plugin or backend text |
 

@@ -17,7 +17,7 @@ void check_invalid_projection(std::string type, std::string data_kind,
         DataKind::parse(data_kind), project}));
     interpreter.merge(data, "invalid-test");
     CHECK(interpreter.dispatch(ir::Init{}).ok());
-    CHECK(create_marked(interpreter, "invalid", data_kind));
+    CHECK(create_marked(planner, "invalid", data_kind));
     const Result result =
         interpreter.dispatch(ir::Show{ir::EntityRef::named("invalid")});
     CHECK(!result.ok());
@@ -34,9 +34,9 @@ void check_selection() {
     Planner planner{document, editor, files};
     Interpreter interpreter{planner};
     CHECK(interpreter.dispatch(ir::Init{}).ok());
-    CHECK(create_marked(interpreter, "left", "left"));
-    CHECK(create_marked(interpreter, "right", "right"));
-    CHECK(create_marked(interpreter, "unknown", "no-registration"));
+    CHECK(create_marked(planner, "left", "left"));
+    CHECK(create_marked(planner, "right", "right"));
+    CHECK(create_marked(planner, "unknown", "no-registration"));
 
     DataPluginSet selectors;
     CHECK(selectors.add(DataRegistration{
@@ -49,13 +49,21 @@ void check_selection() {
         "test.left", ir::TypeDescriptor{"test.left", "svg:g", "left", {}},
         DataKind::parse("left"), &project_left}));
     interpreter.merge(selectors, "selector-test");
+    OperationPluginSet operations;
+    CHECK(operations.add(OperationRegistration{
+        "test.left", "test.left",
+        {{ir::OperationKind::SetProperty, &set_class}}}));
+    interpreter.merge(operations, "selector-test");
     projection_counts = {};
     const auto left = interpreter.entity("left");
     const auto right = interpreter.entity("right");
     const auto unknown = interpreter.entity("unknown");
-    CHECK(left && left->type == "test.left");
-    CHECK(right && right->type == "test.right");
-    CHECK(unknown && unknown->type == "svg:g");
+    CHECK(left.has_value());
+    CHECK(left->type == "test.left");
+    CHECK(right.has_value());
+    CHECK(right->type == "test.right");
+    CHECK(unknown.has_value());
+    CHECK(unknown->type == "svg:g");
     CHECK(projection_counts.left == 1);
     CHECK(projection_counts.right == 1);
     CHECK(projection_counts.noise == 0);
@@ -65,12 +73,10 @@ void check_selection() {
         UserCommandHandler{UserReadFn{&show_left_twice}},
         ParsedCommandView{words});
     CHECK(std::holds_alternative<Result>(twice));
-    if (std::holds_alternative<Result>(twice)) {
-        CHECK(std::get<Result>(twice).ok());
-    }
+    if (std::holds_alternative<Result>(twice)) CHECK(std::get<Result>(twice).ok());
     CHECK(projection_counts.left == 1);
-    CHECK(interpreter.dispatch(ir::WriteProperty{
-              {"left", "class"}, std::string{"changed"}}).ok());
+    CHECK(interpreter.dispatch(ir::SetProperty{
+              ir::EntityRef::named("left"), "class", "changed"}).ok());
     static_cast<void>(interpreter.entity("left"));
     CHECK(projection_counts.left == 2);
 }
@@ -87,7 +93,7 @@ void check_projection_failures() {
         DataKind::parse("broken"), &project_broken}));
     interpreter.merge(data, "broken-test");
     CHECK(interpreter.dispatch(ir::Init{}).ok());
-    CHECK(create_marked(interpreter, "failing", "broken"));
+    CHECK(create_marked(planner, "failing", "broken"));
     const Result result =
         interpreter.dispatch(ir::Show{ir::EntityRef::named("failing")});
     CHECK(!result.ok());

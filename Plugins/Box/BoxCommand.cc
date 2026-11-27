@@ -1,5 +1,8 @@
 #include "BoxCommon.hh"
 
+#include <algorithm>
+#include <array>
+#include <functional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -68,41 +71,75 @@ std::optional<ir::Result> run(ir::Flow& flow, ir::Operation operation) {
     return std::nullopt;
 }
 
+bool write_geometry(const BoxCreate& box,
+                    interpreter::IntentFlow& intents) {
+    const NodeRef rect{SvgIdRef{rect_id(box.id)}};
+    const NodeRef label{SvgIdRef{label_id(box.id)}};
+    const std::array writes{
+        plugin_detail::write_field<edit_field::X>(intents, rect, box.x),
+        plugin_detail::write_field<edit_field::Y>(intents, rect, box.y),
+        plugin_detail::write_field<edit_field::W>(intents, rect, box.width),
+        plugin_detail::write_field<edit_field::H>(intents, rect, box.height),
+        plugin_detail::write_field<edit_field::X>(intents, label, box.x),
+        plugin_detail::write_field<edit_field::Y>(intents, label, box.y),
+        plugin_detail::write_field<edit_field::Content>(
+            intents, label, box.label)};
+    return std::ranges::all_of(writes, std::identity{});
+}
+
+bool write_fill(const BoxCreate& box,
+                interpreter::IntentFlow& intents) {
+    if (!box.fill) return true;
+    const Paint paint{*box.fill};
+    return plugin_detail::write_field<edit_field::Fill>(
+               intents, NodeRef{SvgIdRef{rect_id(box.id)}}, paint);
+}
+
+std::optional<ir::Result> create_nodes(const BoxCreate& box, ir::Flow& flow) {
+    const std::vector<ir::Operation> operations{
+        ir::CreateNode{box.id, "svg:g", box.parent, box.parent_named},
+        ir::CreateNode{rect_id(box.id), "svg:rect",
+                       ir::EntityRef::named(box.id), true},
+        ir::CreateNode{label_id(box.id), "svg:text",
+                       ir::EntityRef::named(box.id), true},
+    };
+    for (const ir::Operation& operation : operations) {
+        if (std::optional<ir::Result> failed = run(flow, operation)) {
+            return failed;
+        }
+    }
+    return std::nullopt;
+}
+
+bool write_box(const BoxCreate& box, interpreter::IntentFlow& intents) {
+    const DataKind kind = *DataKind::parse("box");
+    return intents.execute(SetModelKind{NodeRef{SvgIdRef{box.id}}, kind}).ok() &&
+           write_geometry(box, intents) && write_fill(box, intents);
+}
+
+std::optional<ir::Result> build_box(const BoxCreate& box, ir::Flow& flow,
+                                   interpreter::IntentFlow& intents) {
+    if (std::optional<ir::Result> failed = create_nodes(box, flow)) {
+        return failed;
+    }
+    if (!write_box(box, intents)) {
+        return failure(plugin_id, "intent-refused",
+                       "the backend refused the box construction");
+    }
+    return std::nullopt;
+}
+
 }  // namespace
 
 interpreter::CommandResult create_box(interpreter::ParsedCommandView command,
-                                      ir::Flow& flow) {
+                                      ir::Flow& flow,
+                                      interpreter::IntentFlow& intents) {
     std::string error;
     const std::optional<BoxCreate> box =
         parse_arguments(command_arguments(command), error);
     if (!box) return failure(plugin_id, "parse", error);
-
-    const std::vector<ir::Operation> operations{
-        ir::CreateNode{box->id, "svg:g", box->parent, box->parent_named},
-        ir::WriteProperty{{box->id, "data-kind"}, std::string{"box"}},
-        ir::CreateNode{rect_id(box->id), "svg:rect",
-                       ir::EntityRef::named(box->id), true},
-        ir::WriteProperty{{rect_id(box->id), "x"}, box->x},
-        ir::WriteProperty{{rect_id(box->id), "y"}, box->y},
-        ir::WriteProperty{{rect_id(box->id), "w"}, box->width},
-        ir::WriteProperty{{rect_id(box->id), "h"}, box->height},
-        ir::CreateNode{label_id(box->id), "svg:text",
-                       ir::EntityRef::named(box->id), true},
-        ir::WriteProperty{{label_id(box->id), "x"}, box->x},
-        ir::WriteProperty{{label_id(box->id), "y"}, box->y},
-        ir::WriteProperty{{label_id(box->id), "content"}, box->label},
-    };
-    for (const ir::Operation& operation : operations) {
-        if (std::optional<ir::Result> failed = run(flow, operation)) {
-            return std::move(*failed);
-        }
-    }
-    if (box->fill) {
-        if (std::optional<ir::Result> failed = run(
-                flow, ir::WriteProperty{{rect_id(box->id), "fill"},
-                                        Paint{*box->fill}})) {
-            return std::move(*failed);
-        }
+    if (std::optional<ir::Result> failed = build_box(*box, flow, intents)) {
+        return std::move(*failed);
     }
     return success("box", "box#" + box->id + " created");
 }

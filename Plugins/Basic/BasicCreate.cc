@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "BasicCommon.hh"
+#include "BasicCreateSupport.hh"
 #include "BasicTypes.hh"
 #include "OperationValues.hh"
 
@@ -180,25 +181,26 @@ CreationPlan base_plan(const TypeSpec& spec, const CreateArguments& values) {
 void append_lengths(const TypeSpec& spec, const CreateArguments& values,
                     CreationPlan& plan) {
     for (std::size_t index = 0; index < spec.length_fields.size(); ++index) {
-        plan.operations.emplace_back(ir::WriteProperty{
-            {plan.id, std::string{spec.length_fields[index]}},
-            *ir::parse_length(values.values[index + 1])});
+        plan.operations.emplace_back(ir::SetProperty{
+            ir::EntityRef::named(plan.id),
+            std::string{spec.length_fields[index]},
+            values.values[index + 1]});
     }
 }
 
 void append_text(const TypeSpec& spec, const CreateArguments& values,
                  CreationPlan& plan) {
     if (!spec.text) return;
-    plan.operations.emplace_back(
-        ir::WriteProperty{{plan.id, "content"}, values.values[3]});
+    plan.operations.emplace_back(ir::SetProperty{
+        ir::EntityRef::named(plan.id), "content", values.values[3]});
 }
 
 void append_paint(const TypeSpec& spec, const CreateArguments& values,
                   CreationPlan& plan) {
     if (!has_optional_paint(spec, values)) return;
-    plan.operations.emplace_back(ir::WriteProperty{
-        {plan.id, std::string{spec.paint}},
-        Paint{*ir::parse_color(values.values.back())}});
+    plan.operations.emplace_back(ir::SetProperty{
+        ir::EntityRef::named(plan.id), std::string{spec.paint},
+        values.values.back()});
 }
 
 std::expected<CreationPlan, ir::Failure> fixed_plan(
@@ -231,8 +233,8 @@ std::expected<CreationPlan, ir::Failure> polygon_plan(
             "a polygon needs at least three coordinate pairs"});
     }
     CreationPlan plan = base_plan(polygon_type, *values);
-    plan.operations.emplace_back(
-        ir::WriteProperty{{plan.id, "points"}, std::move(*points)});
+    plan.operations.emplace_back(ir::SetProperty{
+        ir::EntityRef::named(plan.id), "points", points_text(*points, false)});
     append_paint(polygon_type, *values, plan);
     return plan;
 }
@@ -268,6 +270,12 @@ interpreter::CommandResult run_plan(const TypeSpec& spec,
     return success(std::move(summary));
 }
 
+}  // namespace
+
+}  // namespace svg_editor::basic_plugin
+
+namespace svg_editor::basic_plugin::detail {
+
 interpreter::CommandResult create_fixed(
     const TypeSpec& spec, interpreter::ParsedCommandView command,
     ir::Flow& flow) {
@@ -285,41 +293,4 @@ interpreter::CommandResult create_polygon_plan(
     return run_plan(polygon_type, *plan, flow);
 }
 
-}  // namespace
-
-interpreter::CommandResult create_rect(
-    interpreter::ParsedCommandView command, ir::Flow& flow) {
-    return create_fixed(rect_type, command, flow);
-}
-
-interpreter::CommandResult create_circle(
-    interpreter::ParsedCommandView command, ir::Flow& flow) {
-    return create_fixed(circle_type, command, flow);
-}
-
-interpreter::CommandResult create_ellipse(
-    interpreter::ParsedCommandView command, ir::Flow& flow) {
-    return create_fixed(ellipse_type, command, flow);
-}
-
-interpreter::CommandResult create_line(
-    interpreter::ParsedCommandView command, ir::Flow& flow) {
-    return create_fixed(line_type, command, flow);
-}
-
-interpreter::CommandResult create_polygon(
-    interpreter::ParsedCommandView command, ir::Flow& flow) {
-    return create_polygon_plan(command, flow);
-}
-
-interpreter::CommandResult create_text(
-    interpreter::ParsedCommandView command, ir::Flow& flow) {
-    return create_fixed(text_type, command, flow);
-}
-
-interpreter::CommandResult create_group(
-    interpreter::ParsedCommandView command, ir::Flow& flow) {
-    return create_fixed(group_type, command, flow);
-}
-
-}  // namespace svg_editor::basic_plugin
+}  // namespace svg_editor::basic_plugin::detail

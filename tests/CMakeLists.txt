@@ -46,10 +46,14 @@ add_test(NAME transaction_atomicity COMMAND transaction_atomicity_test)
 add_executable(flow_test
     flow_test.cc
     flow_test_commands.cc)
+target_compile_definitions(flow_test PRIVATE
+    SVG_EDITOR_BASIC_PLUGIN_DIR="$<TARGET_FILE_DIR:SvgEditorBasicPlugin>")
 target_link_libraries(flow_test PRIVATE
     SvgEditor::Interpreter
+    SvgEditor::Plugin
     SvgEditor::Planner
     SvgEditor::Warnings)
+add_dependencies(flow_test SvgEditorBasicPlugin)
 add_test(NAME flow COMMAND flow_test)
 
 # The box is an integration test for the full interpreter path: frontend operation,
@@ -101,6 +105,32 @@ add_test(NAME interpreter_match COMMAND interpreter_match_test)
 # MVCCHive, so the sources are read rather than the link lines
 add_test(NAME layering
     COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/CheckLayering.cmake)
+
+set(compile_failure_cases
+    missing_catalog_slot
+    missing_editor_binding
+    missing_intent_callback
+    unknown_field)
+set(compile_failure_markers
+    "MISSING_CATALOG_SLOT_MARKER"
+    "no Editor binding exists for this Set field"
+    "MISSING_INTENT_CALLBACK_MARKER"
+    "UNKNOWN_FIELD_FALLBACK_MARKER")
+foreach(case IN LISTS compile_failure_cases)
+    list(FIND compile_failure_cases "${case}" contract_index)
+    list(GET compile_failure_markers "${contract_index}" expected)
+    add_test(NAME compile_fail_${case}
+        COMMAND ${CMAKE_COMMAND}
+            "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DCXX_COMPILER_ID=${CMAKE_CXX_COMPILER_ID}"
+            "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            "-DBINARY_DIR=${CMAKE_BINARY_DIR}"
+            "-DCASE=${case}"
+            "-DEXPECT=${expected}"
+            -P "${CMAKE_SOURCE_DIR}/cmake/CheckCompileFailure.cmake")
+    set_tests_properties(compile_fail_${case} PROPERTIES
+        LABELS "compile-contract")
+endforeach()
 
 # The submission's mechanical self-check: documentation links, source references,
 # recorded measurements and selected command transcripts are compared with the tree and

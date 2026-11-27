@@ -24,7 +24,7 @@ void check_fresh_change(Fixture& fixture) {
 
 void check_changed_change(Fixture& fixture, std::size_t before) {
     CHECK(fixture.interpreter.dispatch(
-              ir::WriteProperty{{"base", "x"}, units(1.0F)}).ok());
+              ir::SetProperty{ir::EntityRef::named("base"), "x", "1"}).ok());
     const ir::Result changed = fixture.interpreter.query(
         ir::HasChanged{ir::EntityRef::named("base")});
     CHECK(changed.ok());
@@ -66,8 +66,8 @@ void register_virtual_type(Fixture& fixture) {
     fixture.interpreter.merge(data, "flow-test");
     CHECK(fixture.interpreter.dispatch(
               ir::CreateNode{"virtual-base", "svg:g"}).ok());
-    CHECK(fixture.interpreter.dispatch(ir::WriteProperty{
-              {"virtual-base", "data-kind"}, std::string{"flow"}}).ok());
+    CHECK(fixture.planner.dispatch(SetModelKind{
+              NodeRef{SvgIdRef{"virtual-base"}}, *DataKind::parse("flow")}).ok());
 
     BriefPluginSet briefs;
     CHECK(briefs.add(BriefRegistration{
@@ -131,9 +131,8 @@ void check_read_and_write_flows(Fixture& fixture) {
 
     CHECK(fixture.interpreter.dispatch(
               ir::CreateNode{"paint", "svg:rect"}).ok());
-    CHECK(fixture.interpreter.dispatch(ir::WriteProperty{
-              {"paint", "fill"},
-              Paint{Color{Color::Named{Color::NamedColorId::Green}}}}).ok());
+    CHECK(fixture.interpreter.dispatch(ir::SetProperty{
+              ir::EntityRef::named("paint"), "fill", "green"}).ok());
     const std::size_t before_say = fixture.document.depth();
     const CommandResult said = invoke(
         fixture.interpreter, UserCommandHandler{UserWriteFn{&write_flow}},
@@ -159,6 +158,15 @@ void check_rollback_failures(Fixture& fixture) {
     CHECK(!std::get<ir::Result>(poisoned).ok());
     CHECK(fixture.document.depth() == before_poison);
     CHECK(!fixture.document.find("must-not-commit").has_value());
+
+    const std::size_t before_intent_rst = fixture.document.depth();
+    intent_rst_observed = false;
+    const CommandResult rst = invoke(
+        fixture.interpreter, UserCommandHandler{UserWriteFn{&write_flow}},
+        {"write", "intent-rst"});
+    CHECK(!std::get<ir::Result>(rst).ok());
+    CHECK(intent_rst_observed);
+    CHECK(fixture.document.depth() == before_intent_rst);
 }
 
 void check_nested_and_exception_failures(Fixture& fixture) {

@@ -10,11 +10,14 @@ namespace svg_editor::box_plugin {
 namespace {
 
 using plugin_detail::child_of;
+using plugin_detail::children;
 using plugin_detail::failure;
 using plugin_detail::group_kind;
 using plugin_detail::identity_of;
+using plugin_detail::projection_anchor;
 using plugin_detail::shape_of;
 using plugin_detail::shown;
+using plugin_detail::shown_child;
 
 void append_outline_properties(ir::Entity& entity, const NodeView& rect) {
     const ElementShape* shape = shape_of(rect);
@@ -50,20 +53,30 @@ void append_group_properties(ir::Entity& entity, const NodeView& group) {
     }
 }
 
+void append_box_children(ir::Entity& entity, std::vector<ir::EntityId>& hidden,
+                         const ChildrenView& children,
+                         interpreter::ReadIntentFlow& flow) {
+    if (const std::optional<NodeView> rect =
+            shown_child(flow, children, rect_id(entity.id))) {
+        hidden.push_back(rect_id(entity.id));
+        append_outline_properties(entity, *rect);
+        append_outline_fill(entity, *rect);
+    }
+    if (const std::optional<NodeView> label =
+            shown_child(flow, children, label_id(entity.id))) {
+        hidden.push_back(label_id(entity.id));
+        entity.properties.push_back(ir::Property{"label", label->text});
+    }
+}
+
 }  // namespace
 
 std::expected<interpreter::ProjectedEntity, ir::Failure> project_box(
     ir::EntityRef anchor, interpreter::ReadIntentFlow& flow) {
-    if (anchor.is_root()) {
-        return std::unexpected(
-            ir::Failure{std::string{plugin_id}, "projection-anchor",
-                        "a box needs a named anchor"});
-    }
-    const std::optional<NodeView> group = shown(flow, anchor.id);
+    const std::expected<NodeView, ir::Failure> group =
+        projection_anchor(flow, anchor, plugin_id, "box");
     if (!group) {
-        return std::unexpected(
-            ir::Failure{std::string{plugin_id}, "projection-anchor",
-                        "the box anchor could not be read"});
+        return std::unexpected(group.error());
     }
 
     ir::Entity entity;
@@ -72,18 +85,14 @@ std::expected<interpreter::ProjectedEntity, ir::Failure> project_box(
     entity.display_name = "box";
     entity.transform = group->transform;
 
+    const std::optional<ChildrenView> child_list = children(flow, entity.id);
+    if (!child_list) {
+        return std::unexpected(
+            ir::Failure{std::string{plugin_id}, "projection-children",
+                        "the box children could not be read"});
+    }
     std::vector<ir::EntityId> hidden;
-    if (const std::optional<NodeView> rect = shown(flow, rect_id(entity.id));
-        rect && child_of(*rect, entity.id)) {
-        hidden.push_back(rect_id(entity.id));
-        append_outline_properties(entity, *rect);
-        append_outline_fill(entity, *rect);
-    }
-    if (const std::optional<NodeView> label = shown(flow, label_id(entity.id));
-        label && child_of(*label, entity.id)) {
-        hidden.push_back(label_id(entity.id));
-        entity.properties.push_back(ir::Property{"label", label->text});
-    }
+    append_box_children(entity, hidden, *child_list, flow);
     append_group_properties(entity, *group);
     return interpreter::ProjectedEntity{std::move(entity), std::move(hidden)};
 }

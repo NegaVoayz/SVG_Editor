@@ -8,7 +8,7 @@
 
 // The parameter has no name: undo and redo are instructions with nothing in them, and a
 // name for nothing reads as if there were something.
-template<> Outcome Editor::handle<Undo>(const Undo&) {
+Outcome Editor::handle(const Undo&) {
     sync_history();
     if (!document_.can_undo()) {
         if (document_.undo_barred_by_io()) return refused(Kind::Change, fault::UndoAfterIo{});
@@ -25,7 +25,7 @@ template<> Outcome Editor::handle<Undo>(const Undo&) {
                                   document_.commit_id()});
 }
 
-template<> Outcome Editor::handle<Redo>(const Redo&) {
+Outcome Editor::handle(const Redo&) {
     sync_history();
     if (!document_.can_redo()) return refused(Kind::Change, fault::NothingToRedo{});
 
@@ -39,7 +39,7 @@ template<> Outcome Editor::handle<Redo>(const Redo&) {
                                   document_.commit_id()});
 }
 
-template<> Outcome Editor::handle<Checkout>(const Checkout& intent) {
+Outcome Editor::handle(const Checkout& intent) {
     sync_history();
     const std::optional<HistoryCheckout> moved = document_.checkout(intent.commit);
     if (!moved) return refused(Kind::Change, fault::UnknownCommit{intent.commit});

@@ -68,9 +68,9 @@ removed. Each operation alternative declares `kind`, `access`, and `level` as
 
 Type plugins no longer translate IR to more IR. They register one handler per supported
 operation and receive `TargetContext` plus `IntentFlow`; each handler emits any ordered
-sequence of closed read/tree intents. Missing handlers are final and do not fall back to
-`base_type`. Data projectors similarly receive `ReadIntentFlow` and can query
-`ShowChildren`, `Show`, and the direct `HasChanged` row check.
+sequence of closed typed actions. Missing handlers are final and do not fall back to
+`base_type`. Data projectors similarly receive the concrete `ReadIntentFlow` facade and
+can query `ShowChildren`, `Show`, and the direct `HasChanged` row check.
 
 Basic's `create ...` forms and Box/Match creation moved to write command callbacks that
 emit closed `CreateNode` and property operations. Core document commands moved into the
@@ -94,11 +94,19 @@ with single spaces. This added the brief registration entry point and moved the 
 ABI to version `11`.
 
 The review covered all three extensibility boundaries: dynamic commands may emit many
-IR operations, type semantics may emit many intents, and neither may add vocabulary to
-the IR or Intent variants. Flow tests cover read/write isolation, a dynamic `say`
+IR operations, type semantics may emit many typed actions, and neither may add
+vocabulary to their closed catalogs. Flow tests cover read/write isolation, a dynamic `say`
 command, rollback and exception recovery, staged read visibility, one-shot history
 navigation, and a type handler that queries and writes multiple intents in dynamic
 order.
+
+The next boundary pass removed the virtual intent hierarchy. `Set` became
+`Set<Field>`, `IntentCatalog` became a compile-time list, and each host session now
+owns a tuple of ordinary callbacks over an opaque context. Planner, Editor, and
+FileSystem dispatch through concepts and template specializations. Plugin ABI 14
+requires every host and plugin to be rebuilt together. The same pass added negative
+compile contracts for a missing catalog slot, Editor field binding, or host callback,
+so a new field cannot silently fall through an unknown runtime type.
 
 ## Change method
 
@@ -141,7 +149,8 @@ git log --reverse --date=short --format='%h %ad %s'
 | 2026-10-23: composites, schema and the I/O boundary repair | Atomic box creation introduced a composite that writes several nodes in one transaction. SVG kind registration and composite edits were made exhaustive. `if constexpr` chains in SVG reading and several projections became explicit function-template dispatch. A reflection-cpp schema attempt using empty marker fields was replaced by descriptors that bind an SVG name directly to a member; line rendering moved toward FileSystem. Staged tree replacement then let FileSystem become a top-level peer of Editor, with Planner routing typed file intents. | The accepted Model-owned I/O debt became the main violation to repair. The final graph has one write owner for tree edits and another for context/file operations, while both reach Model through explicit APIs. | `e32b68c`, `585da16`, `9b1cc75`, `cb406ef`, `31ef2d1`, `89ba608`, `94dbc1e`, `299451a`, `dd132b5`, `c6013ab` |
 | 2026-10-24: value ownership and live views | Nullable schema pointers became optional values, `get_if` inspections became alternative checks, history views became references to the Editor's live deque and cursor, and undo/redo outcomes became `std::optional` values. Absent lengths became explicit, and stored event names were reduced to their required size. | Shared pointers and copied history snapshots obscured ownership and could show stale history after an edit. The corrected model is value ownership for retained entries, references for live views, and explicit alternatives instead of nullable type inspection. | `829c31e`, `137c3f7`, `f49e009`, `ea0ae42`, `4595db4`, `c8b13fb` |
 | 2026-10-25: completed feature set and release engineering | Polygons, opacity, bare polygon coordinates, non-committing zoom and precise malformed-box diagnostics completed the implemented SVG subset. MinGW large-object support made the growing translation units build. Process, quality, consistency and submission chapters introduced executable delivery checks. | The self-check itself exposed stale untracked notes, a misclassified CLI launch failure and a non-reproducible build path. Those were repaired, and A-17 and A-18 added the broader construction record and the moving-tag archive policy. | `1de962e`, `dadf0b2`, `99d3aea`, `4e36e4c`, `0ce542d`, `80ee9d2`, `6b673dd`, `f370c29`, `13ad4ad`, `b399ccd`, `bb18563`, `06313dc` |
-| 2026-11-27: closed typed boundaries and the 2.2.0 storage refresh | MVCCHive is pinned to `v2.2.0`; plugin ABI 13 carries validated `DataKind` selectors and typed container/text creation; `Set` and the shared `ModelValue` parser keep editable values typed; plugin registration publishes atomically; and a failed Intent remains sticky on its flow. Large Editor, Interpreter, storage, plugin, UI and test translation units were split under the repository size gate. | Selector probing could make plugin order observable, unchecked marker strings could bypass the closed type model, and a plugin could ignore a nested failure and still let its outer flow commit. MVCCHive 2.2.0 also changed automatic commit-id behavior, so real edits now take the process-wide next id while an argument-free empty transaction remains a no-op. | working tree |
+| 2026-11-27: closed typed boundaries and the 2.2.0 storage refresh | MVCCHive is pinned to `v2.2.0`; plugin ABI 13 introduced validated `DataKind` selectors and typed container/text creation; `Set` and the shared `ModelValue` parser keep editable values typed; plugin registration publishes atomically; and a failed Intent remains sticky on its flow. Large Editor, Interpreter, storage, plugin, UI and test translation units were split under the repository size gate. | Selector probing could make plugin order observable, unchecked marker strings could bypass the closed type model, and a plugin could ignore a nested failure and still let its outer flow commit. MVCCHive 2.2.0 also changed automatic commit-id behavior, so real edits now take the process-wide next id while an argument-free empty transaction remains a no-op. | `de43107` |
+| 2026-11-27: vtable-free typed intent contracts | `Set<Field>` replaced the field-wide runtime `Set` variant; a compile-time `IntentCatalog` and function-pointer `IntentServices` tuple replaced the virtual `ReadFlow`/`ReadIntentFlow` hierarchy; ABI moved to 14; Basic now binds an SVG element name to its create callback only during registration; Match computes `temperature` into a head fill without adding stored state. | A field-name set would require `M*N` variants or unsafe name collisions, while a virtual intent facade kept the vtable the design was intended to remove. The catalog/function-pointer form keeps concrete action types, compile-time completeness, and a stable plugin boundary without runtime type tags. | working tree |
 
 The structural trajectory can be read as two graphs:
 
@@ -205,12 +214,14 @@ object when the operation is genuinely visiting a variant, provided it has the c
 generic fallback. A stateless object is not an error by itself, but an overload-only
 extension point that promises exhaustiveness is.
 
-The largest decisions were cumulative rather than replacements. The closed `Intent`
-vocabulary and `variant + visit + handle<T>` dispatch survived every phase. The transaction
-boundary became a single MVCCHive edit. The I/O code moved from a nested seam to a peer
-module. Views moved from copied snapshots to a live history reference only where the
-viewport semantics require it. Each change narrowed one ambiguity: who owns the state, who
-may mutate it, and which type makes an invalid route fail before runtime.
+The largest decisions were cumulative rather than replacements. The closed typed
+backend vocabulary survived every phase, moving from virtual flows to a compile-time
+catalog with concrete callbacks. `variant + visit + handle<T>` remains where model or
+IR data is genuinely a closed runtime sum. The transaction boundary became a single
+MVCCHive edit. The I/O code moved from a nested seam to a peer module. Views moved from
+copied snapshots to a live history reference only where the viewport semantics require
+it. Each change narrowed one ambiguity: who owns the state, who may mutate it, and which
+type makes an invalid route fail before runtime.
 
 ## AI-assisted iteration review
 

@@ -29,13 +29,21 @@ bool write_text(const std::filesystem::path& path, std::string_view text) {
     return file.good();
 }
 
-class FakeDirectoryReader final : public DirectoryReader {
+class FakeDirectoryReader final {
 public:
     explicit FakeDirectoryReader(std::expected<DirectoryView, std::string> value)
         : value_(std::move(value)) {}
 
-    std::expected<DirectoryView, std::string> read_current() override {
+    std::expected<DirectoryView, std::string> read_current() {
         return value_;
+    }
+
+    static std::expected<DirectoryView, std::string> callback(void* context) {
+        return static_cast<FakeDirectoryReader*>(context)->read_current();
+    }
+
+    operator DirectoryReader() {
+        return DirectoryReader{this, &callback};
     }
 
 private:

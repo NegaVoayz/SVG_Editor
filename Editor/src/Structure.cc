@@ -67,7 +67,7 @@ std::size_t descendant_count(const Transaction& transaction, Id node) {
 
 }  // namespace
 
-template<> Outcome Editor::handle<Delete>(const Delete& intent) {
+Outcome Editor::handle(const Delete& intent) {
     Transaction& edit = transaction();
     const std::expected<Id, Refusal> node = resolve(intent.node);
     if (!node) return refused(Kind::Change, node.error());
@@ -79,7 +79,7 @@ template<> Outcome Editor::handle<Delete>(const Delete& intent) {
     return happened(Kind::Change, event::Deleted{named, removed_below});
 }
 
-template<> Outcome Editor::handle<AddTo>(const AddTo& intent) {
+Outcome Editor::handle(const AddTo& intent) {
     Transaction& edit = transaction();
     const std::expected<Id, Refusal> parent = resolve_container(intent.parent);
     if (!parent) return refused(Kind::Change, parent.error());
@@ -96,7 +96,7 @@ template<> Outcome Editor::handle<AddTo>(const AddTo& intent) {
 
 // SVG paints children in document order, so the last child is the front. `front` and
 // `back` name the two ends of the same child chain the tree prints.
-template<> Outcome Editor::handle<Front>(const Front& intent) {
+Outcome Editor::handle(const Front& intent) {
     Transaction& edit = transaction();
     const std::expected<Id, Refusal> node = resolve(intent.node);
     if (!node) return refused(Kind::Change, node.error());
@@ -115,7 +115,7 @@ template<> Outcome Editor::handle<Front>(const Front& intent) {
     return happened(Kind::Change, event::MovedToFront{name_of(edit, *node), name_of(edit, *parent)});
 }
 
-template<> Outcome Editor::handle<Back>(const Back& intent) {
+Outcome Editor::handle(const Back& intent) {
     Transaction& edit = transaction();
     const std::expected<Id, Refusal> node = resolve(intent.node);
     if (!node) return refused(Kind::Change, node.error());
@@ -134,7 +134,7 @@ template<> Outcome Editor::handle<Back>(const Back& intent) {
     return happened(Kind::Change, event::MovedToBack{name_of(edit, *node), name_of(edit, *parent)});
 }
 
-template<> Outcome Editor::handle<Group>(const Group& intent) {
+Outcome Editor::handle(const Group& intent) {
     Transaction& edit = transaction();
     if (intent.nodes.empty()) return refused(Kind::Change, fault::EmptyGroup{});
     if (!valid_svg_id(intent.id)) return refused(Kind::Change, fault::InvalidId{intent.id});
@@ -193,7 +193,7 @@ template<> Outcome Editor::handle<Group>(const Group& intent) {
                     event::Grouped{name_of(edit, made), name_of(edit, *parent), members.size()});
 }
 
-template<> Outcome Editor::handle<Ungroup>(const Ungroup& intent) {
+Outcome Editor::handle(const Ungroup& intent) {
     Transaction& edit = transaction();
     const std::expected<Id, Refusal> found = resolve(intent.node);
     if (!found) return refused(Kind::Change, fault::MissingContainer{intent.node});

@@ -97,34 +97,29 @@ void Editor::record_history_event(event::HistoryEntries& entries,
         event::HistoryEntry{commit, std::move(outcome), position + 1});
 }
 
-// The dispatch: the type of the instruction decides, and Translations.hh is where the
-// specializations it may reach are declared. An instruction with no specialization and no
-// element to build reaches the primary template, which fails the build naming the type.
-Outcome Editor::translate(const ChangeIntent& intent) {
+Outcome Editor::translate_history(const ChangeCall& call) {
+    sync_history();
+    try {
+        const Outcome outcome = call.apply(*this, call.intent);
+        sync_history();
+        return outcome;
+    } catch (const std::exception&) {
+        return refused(Kind::Change, fault::InternalError{});
+    }
+}
+
+Outcome Editor::translate_change(const ChangeCall& call) {
     sync_history();
     const std::size_t before_position = document_.position();
     const CommitId before_commit = document_.commit_id();
     Outcome outcome = refused(Kind::Change, fault::InternalError{});
-
-    // History navigation is not a staged tree edit. It moves the Model checkout directly
-    // and therefore must not happen while a transaction is open.
-    if (std::holds_alternative<Undo>(intent) || std::holds_alternative<Redo>(intent) ||
-        std::holds_alternative<Checkout>(intent)) {
-        try {
-            outcome = std::visit([this](const auto& value) { return handle(value); }, intent);
-            sync_history();
-            return outcome;
-        } catch (const std::exception&) {
-            return refused(Kind::Change, fault::InternalError{});
-        }
-    }
 
     Transaction edit = document_.transaction();
     active_transaction_ = &edit;
     document_.begin_instruction();
     bool committed = false;
     try {
-        outcome = std::visit([this](const auto& value) { return handle(value); }, intent);
+        outcome = call.apply(*this, call.intent);
         std::optional<event::EditEvent> history_outcome;
         if (outcome.ok() && !edit.empty() &&
             std::holds_alternative<Event>(outcome.result)) {
@@ -184,20 +179,14 @@ void Editor::begin_transaction() {
     document_.begin_instruction();
 }
 
-Outcome Editor::stage(const ChangeIntent& intent) {
+Outcome Editor::stage_change(const ChangeCall& call) {
     if (!flow_transaction_) {
         return refused(Kind::Change,
                        fault::PluginError{"", "an edit must run inside a transaction flow"});
     }
-    if (std::holds_alternative<Undo>(intent) || std::holds_alternative<Redo>(intent) ||
-        std::holds_alternative<Checkout>(intent)) {
-        return refused(
-            Kind::Change,
-            fault::PluginError{"", "history navigation cannot run inside a tree transaction"});
-    }
     if (!document_.has_document()) return no_document(Kind::Change);
     try {
-        return std::visit([this](const auto& value) { return handle(value); }, intent);
+        return call.apply(*this, call.intent);
     } catch (const std::exception& error) {
         if (const char* debug = std::getenv("SVG_EDITOR_DEBUG");
             debug != nullptr && *debug != '\0') {

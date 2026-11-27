@@ -6,15 +6,11 @@
 #include <variant>
 
 #include "InterpreterHelpers.hh"
+#include "OperationExecution.hh"
 
 namespace svg_editor::interpreter {
 
 using namespace support;
-
-std::optional<Intent> Interpreter::translate_operation(
-    const ir::Operation& operation) {
-    return detail::translate_operation(operation);
-}
 
 Result Interpreter::dispatch(const ir::Operation& operation) {
     if (ir::operation_level(operation) == ir::Level::File ||
@@ -71,7 +67,6 @@ Result Interpreter::dispatch_in_transaction(const ir::Operation& operation,
         kind == ir::OperationKind::HasChanged ||
         kind == ir::OperationKind::Brief ||
         kind == ir::OperationKind::ReadProperty ||
-        kind == ir::OperationKind::WriteProperty ||
         kind == ir::OperationKind::CreateNode) {
         return dispatch_primitive(operation, flow);
     }
@@ -79,16 +74,12 @@ Result Interpreter::dispatch_in_transaction(const ir::Operation& operation,
 }
 
 Result Interpreter::dispatch_context(const ir::Operation& operation) {
-    const std::optional<Intent> intent = translate_operation(operation);
-    if (!intent) {
-        return Result{
-            ir::ResultKind::Unknown,
-            ir::Failure{"", "invalid-operation",
-                        "operation could not be translated to backend work"}};
-    }
-    const Outcome outcome = planner_.dispatch(*intent);
-    if (outcome.ok()) invalidate_projection();
-    return from_backend(outcome);
+    auto submit = [this](const auto& intent) {
+        const Outcome outcome = planner_.dispatch(intent);
+        if (outcome.ok()) invalidate_projection();
+        return from_backend(outcome);
+    };
+    return detail::execute_operation(operation, submit);
 }
 
 Result Interpreter::dispatch_root_transaction(const ir::Operation& operation) {

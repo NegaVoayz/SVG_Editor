@@ -58,7 +58,7 @@ The closed variant is:
 ```C++
 using Operation =
     std::variant<CreateNode, Delete, Move, ScaleBy, Group, Ungroup, AddTo,
-                 Front, Back, SetProperty, ReadProperty, WriteProperty, Undo,
+                 Front, Back, SetProperty, ReadProperty, Undo,
                  Redo, Checkout, SetCanvas, Init, Show, ShowChildren,
                  ShowHistory, Read, Save, HasChanged, Brief>;
 ```
@@ -187,32 +187,36 @@ handler fails immediately with `unsupported-operation`. There is no fallback to
 A type handler cannot emit IR. It receives closed backend intents directly:
 
 ```C++
-using ReadIntent = std::variant<ShowChildren, Show, HasChanged>;
-
-using TreeIntent =
-    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo,
-                 Front, Back, Set, SetModelKind>;
-
-class ReadIntentFlow {
-public:
-    virtual Outcome execute(const ReadIntent&) = 0;
+template<class Field>
+struct Set {
+    static constexpr std::string_view name = Field::name;
+    NodeRef node;
+    typename Field::value_type value;
 };
 
-class IntentFlow : public ReadIntentFlow {
-public:
-    using ReadIntentFlow::execute;
-    virtual Outcome execute(const TreeIntent&) = 0;
-};
+template<class T>
+concept IntentLike = /* listed in the compile-time IntentCatalog */;
+
+template<class Intent>
+Outcome execute(IntentServices& services, const Intent& intent);
 ```
 
 A projector receives only `ReadIntentFlow`, so its compile-time access domain is read
 queries. A type handler receives `IntentFlow`, which can issue any number of reads and
 tree writes in dynamic order.
 
-The two overloads are the authorization boundary:
+`Set<edit_field::X>`, `Set<edit_field::Width>`, and `Set<edit_field::Fill>` are
+different ordinary types. `IntentCatalog` is a compile-time type list; it is not a
+runtime aggregate object. `IntentServices` derives each action's callback slot at
+compile time and stores the callbacks in a tuple of plain function pointers. There is
+no aggregate `Intent`/`TreeIntent` variant, no runtime intent tag, and no virtual
+interface in this path.
 
-- file, canvas, history, and checkout intents are absent from `ReadIntent` and
-  `TreeIntent`;
+The service type selected by the interpreter is the authorization boundary:
+
+- `ReadIntentFlow` lists only `ShowChildren`, `Show`, and `HasChanged`;
+- `IntentFlow` lists the allowed read and tree actions, including each `Set<Field>`;
+- file, canvas, history, and checkout intents are absent from both service lists;
 - a handler cannot recursively reinterpret an IR operation as its own type;
 - a handler cannot commit a history entry or open a nested transaction;
 - staged reads see all writes already issued by the same top-level transaction.
@@ -220,10 +224,11 @@ The two overloads are the authorization boundary:
 The interpreter-owned intent flow forwards to the Planner's staged path. It does not
 construct another `ir::Operation` internally.
 
-Failure is sticky for the lifetime of one flow. Once a read or write intent fails,
-subsequent calls return that same failure without reaching the Planner. A plugin cannot
-clear the failure by ignoring a returned `Outcome`, and the outer command therefore
-rolls back rather than committing work around a failed intent.
+Failure follows TCP reset semantics for the lifetime of one flow. Once a read or write
+intent fails, the flow is closed: every later `execute` call returns that same failure
+without reaching the Planner. A plugin cannot clear the failure by ignoring a returned
+`Outcome`, and the outer command therefore rolls back rather than committing work around
+a failed intent.
 
 ## Transactions
 
@@ -288,7 +293,9 @@ struct OperationRegistration {
 The Basic DLL registers ordinary SVG descriptors without projectors. Box and Match
 register `box` and `match` projection selectors and intent-only handlers. Basic's seven
 `create ...` forms are ordinary `UserWriteFn` commands that parse their arguments and
-emit closed `CreateNode` plus `WriteProperty` operations.
+emit closed `CreateNode` operations. At registration time, Basic binds each SVG element
+name to its concrete create-intent callback; that lookup is not repeated per command.
+Typed property values are submitted as `Set<Field>` actions.
 
 The runtime is atomic per module. Invalid facets, reserved/duplicate command names,
 invalid `(TypeId, OperationKind)` pairs, duplicate type handlers, or an ABI mismatch
@@ -296,17 +303,18 @@ reject the module before any registration is published.
 
 ## Backend dispatch
 
-The backend keeps its own closed vocabulary in `Protocol/`: `Intent`, `View`, `Event`,
-`Refusal`, and `Outcome`. These values never cross into Ui.
+The backend keeps its own closed vocabulary in `Protocol/`: typed action values,
+`View`, `Event`, `Refusal`, and `Outcome`. These values never cross into Ui.
 
-The Planner routes an `Intent` to:
+The Planner routes each action through `IntentTraits<T>` to:
 
 - Model for views;
 - Editor for tree changes and history navigation;
 - FileSystem for file and context work.
 
-Editor, FileSystem, and Planner use `variant + std::visit + handle<T>`. A missing
-backend handler reaches a primary-template `static_assert`.
+Editor, FileSystem, and Planner use constrained template entry points and
+`handle<T>` specializations. A missing backend handler reaches a primary-template
+`static_assert`; no vtable is involved.
 
 The interpreter translates backend views, events, history, and refusals into
 `ir::Result`; `Ui/src/Rendering.cc` owns the user-facing wording.
@@ -320,7 +328,7 @@ The interpreter translates backend views, events, history, and refusals into
 | `history [n]` | OneShot | `ShowHistory` |
 | `zoom <factor>` | Ui native | none |
 | `canvas <w> [h]` | OneShot | `SetCanvas` |
-| `create rect/circle/ellipse/line/polygon/text/g ...` | Basic `UserWriteFn` | `CreateNode` + `WriteProperty` |
+| `create rect/circle/ellipse/line/polygon/text/g ...` | Basic `UserWriteFn` | `CreateNode` + typed `Set<Field>` |
 | `create box ...` | Box `UserWriteFn` | several closed IR writes |
 | `create match ...` | Match `UserWriteFn` | several closed IR writes |
 | `delete <id>` | OneShot | `Delete` |

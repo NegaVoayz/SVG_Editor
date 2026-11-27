@@ -82,7 +82,7 @@ void test_order(Pipeline& pipeline) {
     // A group of nothing, and a name that is taken, are both refused
     CHECK(!pipeline.planner.dispatch(Group{"empty", {}}).ok());
     CHECK(!pipeline.planner.dispatch(Group{"box", {SvgIdRef{"box"}}}).ok());
-    CHECK(!pipeline.planner.dispatch(Create{CreateCircle{"box", units(0), units(0), units(1), std::nullopt}}).ok());
+    CHECK(!pipeline.planner.dispatch(CreateCircle{"box", units(0), units(0), units(1), std::nullopt}).ok());
 }
 
 void test_set_x(Pipeline& pipeline) {
@@ -91,7 +91,7 @@ void test_set_x(Pipeline& pipeline) {
     // A set is one named field and one transaction: the node keeps its place and its
     // children, and the whole edit goes back with one undo.
     const std::size_t set_depth = pipeline.document.depth();
-    CHECK(pipeline.planner.dispatch(Set{SetX{SvgIdRef{"box"}, units(7)}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::X>{SvgIdRef{"box"}, units(7)}).ok());
     CHECK(pipeline.document.depth() == set_depth + 1);
     const Outcome after_set_x = pipeline.planner.dispatch(Show{SvgIdRef{"box"}});
     CHECK(std::holds_alternative<NodeView>(after_set_x.view()));
@@ -114,22 +114,22 @@ void test_undo_set_x(Pipeline& pipeline) {
 
 void test_set_refusals(Pipeline& pipeline) {
     const Outcome negative_w =
-        pipeline.planner.dispatch(Set{SetW{SvgIdRef{"box"}, Length{-1.0F, Length::Unit::UserUnit}}});
+        pipeline.planner.dispatch(Set<svg_editor::edit_field::W>{SvgIdRef{"box"}, Length{-1.0F, Length::Unit::UserUnit}});
     CHECK(!negative_w.ok());
     CHECK(refused_with<fault::NegativeDimension>(negative_w));
-    const Outcome zero_root_width = pipeline.planner.dispatch(Set{SetWidth{RootRef{}, Length{0.0F, Length::Unit::UserUnit}}});
+    const Outcome zero_root_width = pipeline.planner.dispatch(Set<svg_editor::edit_field::Width>{RootRef{}, Length{0.0F, Length::Unit::UserUnit}});
     CHECK(!zero_root_width.ok());
     CHECK(refused_with<fault::NonPositiveCanvas>(zero_root_width));
-    const Outcome unknown_w = pipeline.planner.dispatch(Set{SetW{SvgIdRef{"layer"}, Length{-1.0F, Length::Unit::UserUnit}}});
+    const Outcome unknown_w = pipeline.planner.dispatch(Set<svg_editor::edit_field::W>{SvgIdRef{"layer"}, Length{-1.0F, Length::Unit::UserUnit}});
     CHECK(!unknown_w.ok());
     CHECK(refused_with<fault::UnknownAttribute>(unknown_w));
 }
 
 void test_set_paint(Pipeline& pipeline) {
     // paint, class and stroke width are fields of the element itself
-    CHECK(pipeline.planner.dispatch(Set{SetFill{SvgIdRef{"box"}, Paint{Color{Color::RGB{0, 255, 0}}}}}).ok());
-    CHECK(pipeline.planner.dispatch(Set{SetClass{SvgIdRef{"box"}, "highlight"}}).ok());
-    CHECK(pipeline.planner.dispatch(Set{SetStrokeWidth{SvgIdRef{"box"}, units(2)}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Fill>{SvgIdRef{"box"}, Paint{Color{Color::RGB{0, 255, 0}}}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Class>{SvgIdRef{"box"}, "highlight"}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::StrokeWidth>{SvgIdRef{"box"}, units(2)}).ok());
 }
 
 void test_paint_values(Pipeline& pipeline) {
@@ -155,7 +155,7 @@ void test_paint_values(Pipeline& pipeline) {
 
 void test_transform_attr(Pipeline& pipeline) {
     // the transform is one attribute, and `none` clears it
-    CHECK(pipeline.planner.dispatch(Set{SetTransform{SvgIdRef{"layer"}, translated(units(5), units(6))}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Transform>{SvgIdRef{"layer"}, translated(units(5), units(6))}).ok());
     const Outcome transformed = pipeline.planner.dispatch(Show{SvgIdRef{"layer"}});
     if (std::holds_alternative<NodeView>(transformed.view())) {
         const NodeView& node_view = std::get<NodeView>(transformed.view());
@@ -163,32 +163,45 @@ void test_transform_attr(Pipeline& pipeline) {
         CHECK(to_text(node_view.transform.e) == "5");
         CHECK(to_text(node_view.transform.f) == "6");
     }
-    CHECK(pipeline.planner.dispatch(Set{SetTransform{SvgIdRef{"layer"}, Transform{}}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Transform>{SvgIdRef{"layer"}, Transform{}}).ok());
     const Outcome cleared = pipeline.planner.dispatch(Show{SvgIdRef{"layer"}});
     if (std::holds_alternative<NodeView>(cleared.view())) {
         CHECK(is_identity(std::get<NodeView>(cleared.view()).transform));
     }
 }
 
+std::optional<Container::SVG> root_canvas(Pipeline& pipeline) {
+    const std::optional<Node> root_payload =
+        pipeline.document.node(pipeline.document.root());
+    if (!root_payload) return std::nullopt;
+    const Container& container =
+        std::get<Container>(std::get<SVGNode>(*root_payload).data);
+    if (!std::holds_alternative<Container::SVG>(container.specific)) {
+        return std::nullopt;
+    }
+    return std::get<Container::SVG>(container.specific);
+}
+
+void check_canvas_width(Pipeline& pipeline) {
+    const std::optional<Container::SVG> canvas = root_canvas(pipeline);
+    CHECK(canvas.has_value());
+    if (!canvas) return;
+    const std::optional<LengthPercentage> width =
+        present_length_percentage(canvas->width);
+    CHECK(width.has_value());
+    if (width) CHECK(to_text(*width) == "1024");
+}
+
 void test_set_root_width(Pipeline& pipeline) {
     // `width` is the root element's canvas; `w` is a rect's side, and neither node has
     // the other's attribute
-    CHECK(pipeline.planner.dispatch(Set{SetWidth{RootRef{}, units(1024)}}).ok());
-    if (const std::optional<Node> root_payload = pipeline.document.node(pipeline.document.root())) {
-        const Container& container = std::get<Container>(std::get<SVGNode>(*root_payload).data);
-        CHECK(std::holds_alternative<Container::SVG>(container.specific));
-        if (std::holds_alternative<Container::SVG>(container.specific)) {
-            const Container::SVG& canvas = std::get<Container::SVG>(container.specific);
-            const std::optional<LengthPercentage> width = present_length_percentage(canvas.width);
-            CHECK(width.has_value());
-            if (width) CHECK(to_text(*width) == "1024");
-        }
-    }
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Width>{RootRef{}, units(1024)}).ok());
+    check_canvas_width(pipeline);
 }
 
 void test_set_rect_width(Pipeline& pipeline) {
     // `width` is the SVG spelling of a rect's side too; `w` is the short form
-    CHECK(pipeline.planner.dispatch(Set{SetWidth{SvgIdRef{"box"}, units(11)}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Width>{SvgIdRef{"box"}, units(11)}).ok());
     const Outcome widened_rect = pipeline.planner.dispatch(Show{SvgIdRef{"box"}});
     if (std::holds_alternative<NodeView>(widened_rect.view())) {
         const std::optional<Shape::Rect> geometry = rect_of(std::get<NodeView>(widened_rect.view()).shape);
@@ -197,25 +210,25 @@ void test_set_rect_width(Pipeline& pipeline) {
 }
 
 void test_unknown_attrs(Pipeline& pipeline) {
-    const Outcome unknown_on_circle = pipeline.planner.dispatch(Set{SetX{SvgIdRef{"c1"}, units(1)}});
+    const Outcome unknown_on_circle = pipeline.planner.dispatch(Set<svg_editor::edit_field::X>{SvgIdRef{"c1"}, units(1)});
     CHECK(!unknown_on_circle.ok());
     CHECK(refused_with<fault::UnknownAttribute>(unknown_on_circle));
     if (refused_with<fault::UnknownAttribute>(unknown_on_circle)) {
         CHECK(std::get<fault::UnknownAttribute>(unknown_on_circle.refusal()).name == "x");
     }
-    const Outcome unknown_on_rect = pipeline.planner.dispatch(Set{SetCx{SvgIdRef{"box"}, units(1)}});
+    const Outcome unknown_on_rect = pipeline.planner.dispatch(Set<svg_editor::edit_field::Cx>{SvgIdRef{"box"}, units(1)});
     CHECK(!unknown_on_rect.ok());
     CHECK(refused_with<fault::UnknownAttribute>(unknown_on_rect));
     if (refused_with<fault::UnknownAttribute>(unknown_on_rect)) {
         CHECK(std::get<fault::UnknownAttribute>(unknown_on_rect.refusal()).name == "cx");
     }
-    CHECK(!pipeline.planner.dispatch(Set{SetFill{SvgIdRef{"nothing"}, Paint{Color{Color::None{}}}}}).ok());
+    CHECK(!pipeline.planner.dispatch(Set<svg_editor::edit_field::Fill>{SvgIdRef{"nothing"}, Paint{Color{Color::None{}}}}).ok());
 }
 
 void test_set_text(Pipeline& pipeline) {
     // A text's content is character data in a child, and `text` updates the element's words
     // whether it is named by the element or by the child's own handle.
-    CHECK(pipeline.planner.dispatch(Set{SetText{SvgIdRef{"title"}, "hello again"}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Text>{SvgIdRef{"title"}, "hello again"}).ok());
     const Outcome reworded = pipeline.planner.dispatch(Show{SvgIdRef{"title"}});
     CHECK(std::holds_alternative<NodeView>(reworded.view()));
     if (std::holds_alternative<NodeView>(reworded.view())) {
@@ -228,7 +241,7 @@ void test_text_content_direct(Pipeline& pipeline) {
     const std::vector<Id> inside = child_ids(pipeline.document, title);
     CHECK(inside.size() == 1);
     if (inside.size() == 1) {
-        CHECK(pipeline.planner.dispatch(Set{SetText{HandleRef{inside.front()}, "direct words"}}).ok());
+        CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Text>{HandleRef{inside.front()}, "direct words"}).ok());
         const Outcome direct = pipeline.planner.dispatch(Show{SvgIdRef{"title"}});
         if (std::holds_alternative<NodeView>(direct.view())) {
             CHECK(std::get<NodeView>(direct.view()).text == "direct words");
@@ -237,13 +250,13 @@ void test_text_content_direct(Pipeline& pipeline) {
 }
 
 void test_text_alias(Pipeline& pipeline) {
-    const Outcome text_on_rect = pipeline.planner.dispatch(Set{SetText{SvgIdRef{"box"}, "not a text"}});
+    const Outcome text_on_rect = pipeline.planner.dispatch(Set<svg_editor::edit_field::Text>{SvgIdRef{"box"}, "not a text"});
     CHECK(!text_on_rect.ok());
     CHECK(refused_with<fault::UnknownAttribute>(text_on_rect));
     if (refused_with<fault::UnknownAttribute>(text_on_rect)) {
         CHECK(std::get<fault::UnknownAttribute>(text_on_rect.refusal()).name == "text");
     }
-    CHECK(pipeline.planner.dispatch(Set{SetContent{SvgIdRef{"title"}, "legacy alias"}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Content>{SvgIdRef{"title"}, "legacy alias"}).ok());
 }
 
 }  // namespace pipeline_test

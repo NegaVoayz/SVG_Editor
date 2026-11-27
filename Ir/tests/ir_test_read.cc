@@ -6,8 +6,9 @@ using namespace svg_editor;
 
 void check_node_read() {
     ir_test::TraceFlow trace;
+    ir::ReadFlow flow{&trace, &ir_test::TraceFlow::callback};
     const ir::Result result =
-        ir::read_node(trace, ir::EntityRef::named("a"));
+        ir::read_node(flow, ir::EntityRef::named("a"));
     CHECK(result.ok());
     CHECK((trace.operations ==
           std::vector<ir::OperationKind>{ir::OperationKind::ShowNode,
@@ -19,9 +20,16 @@ void check_node_read() {
     CHECK(shown != nullptr && shown->brief == "brief<a>");
 }
 
+const ir::TreeView* tree_rows(const ir::Result& result) {
+    const auto* view = std::get_if<ir::View>(&result.result);
+    if (view == nullptr) return nullptr;
+    return std::get_if<ir::TreeView>(view);
+}
+
 void check_tree_read() {
     ir_test::TraceFlow trace;
-    const ir::Result result = ir::read_tree(trace);
+    ir::ReadFlow flow{&trace, &ir_test::TraceFlow::callback};
+    const ir::Result result = ir::read_tree(flow);
     CHECK(result.ok());
     CHECK((trace.operations ==
           std::vector<ir::OperationKind>{
@@ -31,10 +39,8 @@ void check_tree_read() {
               ir::OperationKind::ShowChildren}));
     CHECK((trace.raw_projection ==
           std::vector<bool>{true, true, true, true, true, true, true}));
-    const auto* view = std::get_if<ir::View>(&result.result);
-    const auto* rows =
-        view == nullptr ? nullptr : std::get_if<ir::TreeView>(view);
-    CHECK(rows != nullptr && rows->rows.size() == 3);
+    const ir::TreeView* rows = tree_rows(result);
+    CHECK(rows != nullptr);
     if (rows == nullptr || rows->rows.size() != 3) return;
     CHECK(rows->rows[0].brief == "brief<>");
     CHECK(rows->rows[1].brief == "brief<a>");

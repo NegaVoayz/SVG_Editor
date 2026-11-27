@@ -2,9 +2,11 @@ add_library(SvgEditorBasicPlugin MODULE
     Basic.cc
     BasicCommon.cc
     BasicCreate.cc
+    BasicCreateCommands.cc
+    BasicCreateIntents.cc
     BasicData.cc
+    BasicOperations.cc
     BasicSet.cc
-    BasicSetSupport.cc
     BasicTypes.cc)
 set_target_properties(SvgEditorBasicPlugin PROPERTIES
     PREFIX ""

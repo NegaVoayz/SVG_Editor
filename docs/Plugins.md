@@ -15,11 +15,10 @@ type handler, or expose backend handles to Ui.
 
 ## ABI
 
-The current ABI version is `13`. Relative to ABI 11, projected registrations carry a
-validated `DataKind` instead of an unchecked marker string, and the closed backend tree
-vocabulary includes typed container/text-container creation and the typed `Set` variant.
-The backend read vocabulary exposes `ShowChildren`, and IR carries the joined `BriefView`.
-Earlier plugins must be rebuilt against the new headers.
+The current ABI version is `14`. Relative to ABI 13, backend intents are carried by
+ordinary typed actions and compile-time catalogs instead of aggregate runtime variants
+and virtual flows. `Set` is now `Set<Field>`, and each field has its own callback slot.
+The plugin-side call shape changed, so every plugin and host must be rebuilt together.
 
 Plugins must use the host's C++23 compiler, standard library, and process runtime.
 Every module exports:
@@ -62,7 +61,7 @@ The frontend vocabulary is a fixed variant:
 ```C++
 using Operation =
     std::variant<CreateNode, Delete, Move, ScaleBy, Group, Ungroup, AddTo,
-                 Front, Back, SetProperty, ReadProperty, WriteProperty, Undo,
+                 Front, Back, SetProperty, ReadProperty, Undo,
                  Redo, Checkout, SetCanvas, Init, Show, ShowChildren,
                  ShowHistory, Read, Save, HasChanged, Brief>;
 ```
@@ -107,15 +106,16 @@ struct DataRegistration {
 A projector can query only the backend read intents:
 
 ```C++
-intents.execute(ReadIntent{ShowChildren{node}});
-intents.execute(ReadIntent{Show{node}});
-intents.execute(ReadIntent{HasChanged{node}});
+intents.execute(ShowChildren{node});
+intents.execute(Show{node});
+intents.execute(HasChanged{node});
 ```
 
 `ReadIntentFlow` has no write overload, file access, history access, transaction, or
-mutable document. It therefore enforces the projector's read-only role at compile
-time. The flow reads the current tree, including staged changes when projection occurs
-inside a transaction.
+mutable document. It is a concrete `IntentServices` facade with a fixed compile-time
+action list and ordinary function-pointer callbacks, so the projector's read-only role
+is checked without a vtable. The flow reads the current tree, including staged changes
+when projection occurs inside a transaction.
 
 `ProjectedEntity` contains the virtual entity and the backend child ids owned by it.
 Those hidden children and their descendants are absent from projected `show` views and
@@ -181,40 +181,42 @@ immediate `unsupported-operation` failure. It never retries the operation on
 `base_type`.
 
 The handler owns the type-specific translation. For example, a container's
-`SetProperty` handler can inspect the semantic property and emit typed `Set`
-alternatives; a structure handler can choose the exact `Create`, `Delete`, `Move`,
-or ordering intents needed by that type.
+`SetProperty` handler can inspect the semantic property and emit
+`Set<edit_field::Fill>` or another concrete `Set<Field>`; a structure handler can
+choose the exact `Create`, `Delete`, `Move`, or ordering intents needed by that type.
 
 ## Intent-only handler output
 
-A handler receives a closed `IntentFlow`:
+A handler receives a concrete `IntentFlow`:
 
 ```C++
-using ReadIntent = std::variant<ShowChildren, Show, HasChanged>;
-
-using TreeIntent =
-    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo,
-                 Front, Back, Set, SetModelKind>;
-
-class ReadIntentFlow {
-public:
-    virtual Outcome execute(const ReadIntent&) = 0;
+template<class Field>
+struct Set {
+    static constexpr std::string_view name = Field::name;
+    NodeRef node;
+    typename Field::value_type value;
 };
 
-class IntentFlow : public ReadIntentFlow {
-public:
-    using ReadIntentFlow::execute;
-    virtual Outcome execute(const TreeIntent&) = 0;
-};
+template<class T>
+concept IntentLike = /* present in IntentCatalog */;
+
+template<class Intent>
+Outcome IntentServices::execute(const Intent& intent) const;
 ```
 
-Both overloads execute immediately. A handler may issue intents in any dynamic order
-and may branch on returned outcomes. Reads see all writes already staged by the same
-outer transaction.
+Each `Set<Field>` is a distinct ordinary type. `IntentCatalog` is a compile-time list
+used for completeness checks and callback indexing. Service construction instantiates
+the missing-callback constraint; a state without a matching `execute(Intent)` does not
+compile. A handler may issue intents in any dynamic order and may branch on returned
+outcomes. Reads see all writes already staged by the same outer transaction.
 
-The first failed intent is sticky. Later `execute` calls return that failure without
-dispatching another Intent, so ignoring a rejected nested result cannot let the command
-report success or commit partial work.
+There is no aggregate `Intent` or `TreeIntent` variant in this path, and
+`ReadIntentFlow`/`IntentFlow` are not polymorphic types. The function-pointer tuple is
+the ABI boundary; plugin code never receives an Editor, storage handle, or vtable.
+
+The first failed intent closes the flow with TCP-reset semantics. Later `execute` calls
+return that same failure without dispatching another action, so ignoring a rejected
+nested result cannot let the command report success or commit partial work.
 
 The closed intent sets enforce the boundary:
 
@@ -319,8 +321,9 @@ create polygon, create text, create g
 ```
 
 Each parses its own syntax and emits a closed `CreateNode` followed by typed
-`WriteProperty` operations. Box and Match follow the same command seam for
-`create box` and `create match`.
+`Set<Field>` actions. Box and Match follow the same command seam for `create box` and
+`create match`; their create tables bind one SVG element name to the concrete create
+callback only while registration is staged.
 
 There is no host `create` extension table and no generic extension parser. A missing
 create phrase is simply an unknown command or the retained core diagnostic for an
@@ -338,8 +341,9 @@ language or a fallback to the anchor's base SVG type.
 
 ## Box and Match
 
-Box and Match are dual data/operation plugins. Their projectors query with
-`ReadIntentFlow`; their operation handlers emit tree intents directly.
+Box and Match are dual data/operation plugins. Their projectors query through the
+read-only `ReadIntentFlow` facade; their operation handlers submit typed actions
+directly through `IntentFlow`.
 
 The Box representation is:
 
@@ -362,6 +366,10 @@ The Match representation similarly creates a marked group, a circle head, and a 
 rectangle. Its `SetProperty` handler maps `head-radius` and `body-length` to the owned
 backend fields. A `body-length` write updates both `y` and `h`.
 
+Match also accepts the computed `temperature` property. A value from 1000 to 40000 K is
+converted to an approximate black-body RGB colour and emitted as
+`Set<edit_field::Fill>` on the head; temperature is not added to stored SVG state.
+
 Both are atomic under derived-id collisions and later failures, and both reconstruct
 from ordinary SVG data after save/read and interpreter restart.
 
@@ -383,6 +391,6 @@ The CLI resolves plugins from the `plugins` directory beside `svg-editor.exe`.
 plugins. DLLs load in case-insensitive filename order and remain loaded until process
 shutdown.
 
-Core command names win. A DLL with an ABI other than version `13` is rejected before
+Core command names win. A DLL with an ABI other than version `14` is rejected before
 any host callback is made. Each module's registrations are validated and published
 atomically.

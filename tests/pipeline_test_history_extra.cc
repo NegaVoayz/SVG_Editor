@@ -2,6 +2,25 @@
 
 namespace pipeline_test {
 
+void advance_rect(Planner& planner) {
+    for (std::size_t step = 1; step <= Editor::default_history_limit + 5; ++step) {
+        CHECK(planner
+                  .dispatch(Move{SvgIdRef{"r"},
+                                 units(static_cast<float>(step)), units(0)})
+                  .ok());
+    }
+}
+
+void check_default_checkout(Planner& planner, CommitId baseline) {
+    const Outcome checkout = planner.dispatch(Checkout{baseline});
+    CHECK(happened_with<event::CheckedOut>(checkout));
+    if (!happened_with<event::CheckedOut>(checkout)) return;
+    const event::CheckedOut& event = std::get<event::CheckedOut>(checkout.event());
+    CHECK(event.timeline.limit == Editor::default_history_limit);
+    CHECK(event.timeline.entries.get().size() ==
+          Editor::default_history_limit + 6);
+}
+
 void test_history_default_cap() {
         Document capped_document;
         Editor capped_editor(capped_document);
@@ -10,13 +29,9 @@ void test_history_default_cap() {
         CHECK(capped_planner.dispatch(Init{}).ok());
         const CommitId baseline = capped_document.commit_id();
         CHECK(capped_planner
-                  .dispatch(Create{CreateRect{"r", units(0), units(0), units(1), units(1), std::nullopt}})
+                  .dispatch(CreateRect{"r", units(0), units(0), units(1), units(1), std::nullopt})
                   .ok());
-        for (std::size_t step = 1; step <= Editor::default_history_limit + 5; ++step) {
-            CHECK(capped_planner
-                      .dispatch(Move{SvgIdRef{"r"}, units(static_cast<float>(step)), units(0)})
-                      .ok());
-        }
+        advance_rect(capped_planner);
 
         const Outcome capped = capped_planner.dispatch(ShowHistory{});
         CHECK(capped.ok());
@@ -35,15 +50,28 @@ void test_history_default_cap() {
             }
         }
 
-        const Outcome checkout_default = capped_planner.dispatch(Checkout{baseline});
-        CHECK(happened_with<event::CheckedOut>(checkout_default));
-        if (happened_with<event::CheckedOut>(checkout_default)) {
-            const event::CheckedOut& checkout = std::get<event::CheckedOut>(checkout_default.event());
-            CHECK(checkout.timeline.limit == Editor::default_history_limit);
-            CHECK(checkout.timeline.entries.get().size() == Editor::default_history_limit + 6);
-        }
+        check_default_checkout(capped_planner, baseline);
 }
 
+NodeRef history_ref(std::string_view id) {
+    if (id == "svg") return NodeRef{RootRef{}};
+    return NodeRef{SvgIdRef{std::string{id}}};
+}
+
+void check_changed(Planner& planner, NodeRef reference) {
+    const Outcome change = planner.dispatch(HasChanged{reference});
+    CHECK(change.ok());
+    if (std::holds_alternative<ChangeView>(change.view())) {
+        CHECK(std::get<ChangeView>(change.view()).changed);
+    }
+}
+
+void check_changed_nodes(Planner& planner) {
+    for (const std::string_view id :
+         {"first-child", "second-child", "svg"}) {
+        check_changed(planner, history_ref(id));
+    }
+}
 
 void test_history_structural_change() {
         Document edge_document;
@@ -52,23 +80,14 @@ void test_history_structural_change() {
         Planner edge_planner(edge_document, edge_editor, edge_files);
         CHECK(edge_planner.dispatch(Init{}).ok());
         CHECK(edge_planner
-                  .dispatch(Create{CreateGroup{"first-child"}})
+                  .dispatch(CreateGroup{"first-child"})
                   .ok());
         CHECK(edge_planner
-                  .dispatch(Create{CreateGroup{"second-child"}})
+                  .dispatch(CreateGroup{"second-child"})
                   .ok());
         CHECK(edge_planner.dispatch(Front{SvgIdRef{"first-child"}}).ok());
 
-        for (const std::string_view id :
-             {"first-child", "second-child", "svg"}) {
-            const NodeRef reference =
-                id == "svg" ? NodeRef{RootRef{}} : NodeRef{SvgIdRef{std::string{id}}};
-            const Outcome change = edge_planner.dispatch(HasChanged{reference});
-            CHECK(change.ok());
-            if (std::holds_alternative<ChangeView>(change.view())) {
-                CHECK(std::get<ChangeView>(change.view()).changed);
-            }
-        }
+        check_changed_nodes(edge_planner);
 
         edge_document.clear_history();
         const Outcome baseline =

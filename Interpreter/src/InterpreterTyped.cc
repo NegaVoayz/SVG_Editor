@@ -63,13 +63,14 @@ Result Interpreter::invoke_typed_handler(
                             std::string{operation_name(kind)}}};
     }
 
-    IntentSession intents{*this, flow};
+    IntentSession session{*this, flow};
+    IntentFlow intents = make_intent_flow(session);
     try {
         TargetContext context{resolved.target_type, resolved.target,
                               resolved.parent};
         Result result =
             found->second(kind, operation, context, intents);
-        if (intents.has_failure()) return intents.failure();
+        if (session.has_failure()) return session.failure();
         return result;
     } catch (const std::exception& error) {
         return Result{
@@ -132,10 +133,56 @@ Result Interpreter::dispatch_primitive(const ir::Operation& operation,
     if (const auto* read = std::get_if<ir::ReadProperty>(&operation)) {
         return dispatch_primitive_property(read->property, flow);
     }
-    if (const auto* write = std::get_if<ir::WriteProperty>(&operation)) {
-        return dispatch_write_property(*write, flow);
+    if (const auto* create = std::get_if<ir::CreateNode>(&operation)) {
+        return dispatch_create(*create, flow);
     }
-    return dispatch_core(operation, flow);
+    return Result{
+        ir::ResultKind::Unknown,
+        ir::Failure{"", "invalid-operation",
+                    "operation could not be translated to backend work"}};
+}
+
+Result Interpreter::dispatch_create(const ir::CreateNode& create,
+                                    FlowSession& flow) {
+    const auto type = data_by_type_.find(create.type);
+    if (type == data_by_type_.end()) {
+        return Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{"", "unknown-type",
+                        "no type plugin creates '" + create.type + "'"}};
+    }
+    const DataRegistration& registration = data_[type->second];
+    if (registration.create == nullptr) {
+        return Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{registration.plugin_id, "unsupported-operation",
+                        "type plugin for '" + create.type +
+                            "' has no create translation"}};
+    }
+    const std::optional<NodeRef> parent = backend_ref(create.parent);
+    if (!parent) {
+        return Result{ir::ResultKind::Unknown,
+                      ir::Failure{"", "invalid-operation",
+                                  "create has no parent"}};
+    }
+
+    IntentSession session{*this, flow};
+    IntentFlow intents = make_intent_flow(session);
+    try {
+        const Outcome outcome =
+            registration.create(create, *parent, intents);
+        if (session.has_failure()) return session.failure();
+        return from_backend(outcome);
+    } catch (const std::exception& error) {
+        return Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{registration.plugin_id, "exception", error.what()}};
+    } catch (...) {
+        return Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{registration.plugin_id, "exception",
+                        "create translation failed"}};
+    }
 }
 
 Result Interpreter::dispatch_show(const ir::Show& show, FlowSession& flow) {
@@ -190,20 +237,6 @@ Result Interpreter::dispatch_brief(const ir::Brief& brief, FlowSession& flow) {
     if (!text) return Result{text.error().kind, ir::Failure{text.error()}};
     return Result{ir::ResultKind::View,
                   ir::View{ir::BriefView{brief.node, *text}}};
-}
-
-Result Interpreter::dispatch_core(const ir::Operation& operation,
-                                  FlowSession& flow) {
-    const std::optional<Intent> intent = translate_operation(operation);
-    if (!intent) {
-        return Result{
-            ir::ResultKind::Unknown,
-            ir::Failure{"", "invalid-operation",
-                        "operation could not be translated to backend work"}};
-    }
-    return dispatch_intent(*intent, flow,
-                           ir::operation_access(operation) != ir::Access::Read,
-                           flow.allow_hidden());
 }
 
 }  // namespace svg_editor::interpreter

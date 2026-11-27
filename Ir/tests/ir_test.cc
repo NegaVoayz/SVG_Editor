@@ -20,13 +20,13 @@ void check_resource_types() {
 }
 
 void check_operation_contracts() {
-    static_assert(std::variant_size_v<ir::Operation> == 25);
+    static_assert(std::variant_size_v<ir::Operation> == 24);
     static_assert(ir::Move::kind == ir::OperationKind::Move);
     static_assert(ir::Move::access == ir::Access::ReadWrite);
     static_assert(ir::Move::level == ir::Level::Node);
-    static_assert(static_cast<int>(ir::OperationKind::HasChanged) == 22);
-    static_assert(static_cast<int>(ir::OperationKind::Brief) == 23);
-    static_assert(static_cast<int>(ir::OperationKind::ListDirectory) == 24);
+    static_assert(static_cast<int>(ir::OperationKind::HasChanged) == 21);
+    static_assert(static_cast<int>(ir::OperationKind::Brief) == 22);
+    static_assert(static_cast<int>(ir::OperationKind::ListDirectory) == 23);
     static_assert(static_cast<int>(ir::OperationKind::ShowChildren) == 4);
     static_assert(ir::HasChanged::access == ir::Access::Read);
     static_assert(ir::HasChanged::level == ir::Level::Node);

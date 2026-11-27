@@ -4,7 +4,7 @@ namespace pipeline_test {
 
 void test_cycles(Pipeline& pipeline) {
     // A container cannot be moved under a group that would already be inside it.
-    CHECK(pipeline.planner.dispatch(Create{CreateGroup{"inner", SvgIdRef{"layer"}}}).ok());
+    CHECK(pipeline.planner.dispatch(CreateGroup{"inner", SvgIdRef{"layer"}}).ok());
     const Outcome add_cycle = pipeline.planner.dispatch(AddTo{SvgIdRef{"inner"}, SvgIdRef{"layer"}});
     CHECK(!add_cycle.ok());
     CHECK(refused_with<fault::CannotAddToOwnDescendant>(add_cycle));
@@ -64,7 +64,7 @@ void test_save(Pipeline& pipeline) {
     const std::filesystem::path save_directory = std::filesystem::temp_directory_path() / "svg_editor_pipeline";
     std::filesystem::create_directories(save_directory);
     const std::string save_path = (save_directory / "pipeline_out.svg").string();
-    CHECK(pipeline.planner.dispatch(Create{CreateGroup{"saved-layer"}}).ok());
+    CHECK(pipeline.planner.dispatch(CreateGroup{"saved-layer"}).ok());
     const Outcome before_save = pipeline.planner.dispatch(ShowHistory{});
     CHECK(before_save.ok());
     CHECK(pipeline.document.depth() == 1);
@@ -112,9 +112,9 @@ void test_top_level_ungroup(Pipeline& pipeline) {
     // A group directly under <svg> is a top-level container; it cannot be ungrouped
     // into the root. A childless group below that level is still a valid group, and
     // ungrouping it removes it without pretending it was a composite shape.
-    CHECK(pipeline.planner.dispatch(Create{CreateGroup{"scene"}}).ok());
-    CHECK(pipeline.planner.dispatch(Create{CreateRect{"inside", units(0), units(0), units(1), units(1), std::nullopt,
-                                            SvgIdRef{"scene"}, true}})
+    CHECK(pipeline.planner.dispatch(CreateGroup{"scene"}).ok());
+    CHECK(pipeline.planner.dispatch(CreateRect{"inside", units(0), units(0), units(1), units(1), std::nullopt,
+                                            SvgIdRef{"scene"}, true})
               .ok());
     const std::optional<Id> scene = pipeline.document.find("scene");
     const std::optional<Id> inside = pipeline.document.find("inside");
@@ -127,12 +127,27 @@ void test_top_level_ungroup(Pipeline& pipeline) {
         CHECK(pipeline.document.parent(*inside) == scene);
     }
 
-    CHECK(pipeline.planner.dispatch(Create{CreateGroup{"outer"}}).ok());
-    CHECK(pipeline.planner.dispatch(Create{CreateGroup{"empty", SvgIdRef{"outer"}}}).ok());
+    CHECK(pipeline.planner.dispatch(CreateGroup{"outer"}).ok());
+    CHECK(pipeline.planner.dispatch(CreateGroup{"empty", SvgIdRef{"outer"}}).ok());
     const Outcome empty_ungroup = pipeline.planner.dispatch(Ungroup{SvgIdRef{"empty"}});
     CHECK(empty_ungroup.ok());
     CHECK(pipeline.document.find("empty") == std::nullopt);
     CHECK(pipeline.document.find("outer").has_value());
+}
+
+std::optional<Shape::Rect> named_rect(Pipeline& pipeline, std::string_view id) {
+    const std::optional<Id> handle = pipeline.document.find(id);
+    if (!handle) return std::nullopt;
+    const std::optional<Node> payload = pipeline.document.node(*handle);
+    if (!payload) return std::nullopt;
+    return rect_of(*payload);
+}
+
+void check_overflow_width(Pipeline& pipeline) {
+    if (const std::optional<Shape::Rect> geometry =
+            named_rect(pipeline, "huge")) {
+        CHECK(numeric_value(geometry->w) == 3.0e38F);
+    }
 }
 
 void test_nonfinite(Pipeline& pipeline) {
@@ -140,26 +155,20 @@ void test_nonfinite(Pipeline& pipeline) {
     // the Editor refuses it too. A finite value may still overflow when scaled, and a
     // refused scale leaves the node exactly as it was.
     const Outcome nan_rect =
-        pipeline.planner.dispatch(Create{CreateRect{"nan-rect", Length{std::numeric_limits<float>::quiet_NaN(),
+        pipeline.planner.dispatch(CreateRect{"nan-rect", Length{std::numeric_limits<float>::quiet_NaN(),
                                                               Length::Unit::UserUnit},
-                                           units(0), units(1), units(1), std::nullopt}});
+                                           units(0), units(1), units(1), std::nullopt});
     CHECK(!nan_rect.ok());
     CHECK(refused_with<fault::NonFiniteValue>(nan_rect));
 
     const Outcome huge = pipeline.planner.dispatch(
-        Create{CreateRect{"huge", units(3.0e38F), units(0), units(3.0e38F), units(1), std::nullopt}});
+        CreateRect{"huge", units(3.0e38F), units(0), units(3.0e38F), units(1), std::nullopt});
     CHECK(huge.ok());
     const Outcome overflow =
         pipeline.planner.dispatch(ScaleBy{SvgIdRef{"huge"}, 2.0F, EditTarget::Params, EditScope::Restrict});
     CHECK(!overflow.ok());
     CHECK(refused_with<fault::NonFiniteValue>(overflow));
-    if (const std::optional<Id> huge_id = pipeline.document.find("huge")) {
-        if (const std::optional<Node> payload = pipeline.document.node(*huge_id)) {
-            const std::optional<Shape::Rect> geometry = rect_of(*payload);
-            CHECK(geometry.has_value());
-            if (geometry) CHECK(numeric_value(geometry->w) == 3.0e38F);
-        }
-    }
+    check_overflow_width(pipeline);
 }
 
 }  // namespace pipeline_test

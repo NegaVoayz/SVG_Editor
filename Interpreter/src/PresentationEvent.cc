@@ -56,50 +56,6 @@ std::string_view operation_name(ir::OperationKind kind) {
     return index < names.size() ? names[index] : std::string_view{"operation"};
 }
 
-std::vector<NodeRef> all_refs(const Intent& intent) {
-    std::vector<NodeRef> refs;
-    struct Collect {
-        std::vector<NodeRef>& refs;
-
-        void node(NodeRef value) { refs.push_back(value); }
-        void operator()(const Create& value) {
-            std::visit([this](const auto& create) { node(create.parent); },
-                       value);
-        }
-        void operator()(const Set& value) {
-            std::visit([this](const auto& set) { node(set.node); }, value);
-        }
-        void operator()(const Delete& value) { node(value.node); }
-        void operator()(const Move& value) { node(value.node); }
-        void operator()(const ScaleBy& value) { node(value.node); }
-        void operator()(const Group& value) {
-            refs.insert(refs.end(), value.nodes.begin(), value.nodes.end());
-        }
-        void operator()(const Ungroup& value) { node(value.node); }
-        void operator()(const AddTo& value) {
-            node(value.parent);
-            node(value.node);
-        }
-        void operator()(const Front& value) { node(value.node); }
-        void operator()(const Back& value) { node(value.node); }
-        void operator()(const SetModelKind& value) { node(value.node); }
-        void operator()(const ShowChildren& value) { node(value.node); }
-        void operator()(const Show& value) { node(value.node); }
-        void operator()(const HasChanged& value) { node(value.node); }
-        void operator()(const Undo&) {}
-        void operator()(const Redo&) {}
-        void operator()(const Checkout&) {}
-        void operator()(const SetCanvas&) {}
-        void operator()(const Init&) {}
-        void operator()(const ShowHistory&) {}
-        void operator()(const Read&) {}
-        void operator()(const Save&) {}
-        void operator()(const ListDirectory&) {}
-    } collector{refs};
-    std::visit(collector, intent);
-    return refs;
-}
-
 std::optional<event::EditEvent> edit_event_of(const Event& event) {
     struct Convert {
         std::optional<event::EditEvent> edit(const event::EditEvent& value) const {

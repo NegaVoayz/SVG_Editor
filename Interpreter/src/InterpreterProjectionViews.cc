@@ -21,7 +21,7 @@ using namespace support;
 
 std::expected<ProjectedEntity, ir::Failure> Interpreter::project_entity(
     Id node, const Node& payload, const ir::Entity& standard,
-    ProjectorFlow& session) {
+    ReadIntentFlow& session) {
     if (!std::holds_alternative<SVGNode>(payload) ||
         !std::holds_alternative<Container>(
             std::get<SVGNode>(payload).data)) {
@@ -98,7 +98,8 @@ std::expected<ProjectedEntity, ir::Failure> Interpreter::project_entity(
 std::generator<std::string> Interpreter::brief_fragments(
     const ir::Entity& entity) {
     co_yield ir::entity_name(entity);
-    ProjectorFlow session{*this};
+    ProjectorState state{*this};
+    ReadIntentFlow session = make_read_intent_flow(state);
     for (const BriefRegistration& registration : briefs_) {
         if ((!registration.type_id.empty() &&
              registration.type_id != entity.type) ||
@@ -164,7 +165,8 @@ Interpreter::projection_index() {
 std::expected<Interpreter::ProjectionIndex, ir::Failure>
 Interpreter::build_index() {
     ProjectionIndex index;
-    ProjectorFlow session{*this};
+    ProjectorState state{*this};
+    ReadIntentFlow session = make_read_intent_flow(state);
     struct Pending {
         Id node;
         bool hidden;
@@ -235,15 +237,6 @@ std::expected<ir::NodeView, ir::Failure> Interpreter::project_show(Id node) {
     return view;
 }
 
-ir::NodeView Interpreter::project_raw_show(Id node) {
-    ir::NodeView view;
-    view.entity = standard_projection(node);
-    if (const std::optional<Id> parent = planner_.parent(node)) {
-        view.parent = standard_projection(*parent);
-    }
-    return view;
-}
-
 std::expected<ir::ChildrenView, ir::Failure> Interpreter::project_children(
     Id node) {
     const auto index = projection_index();
@@ -261,18 +254,6 @@ std::expected<ir::ChildrenView, ir::Failure> Interpreter::project_children(
         if (entry != (*index)->by_node.end() &&
             !(*index)->nodes[entry->second].hidden) {
             view.children.push_back((*index)->nodes[entry->second].entity);
-        }
-    }
-    return view;
-}
-
-ir::ChildrenView Interpreter::project_raw_children(Id node) {
-    ir::ChildrenView view;
-    view.parent = standard_projection(node);
-    for (const Id child : backend_children(node)) {
-        const std::optional<Node> payload = planner_.node(child);
-        if (payload && std::holds_alternative<SVGNode>(*payload)) {
-            view.children.push_back(standard_projection(child, *payload));
         }
     }
     return view;

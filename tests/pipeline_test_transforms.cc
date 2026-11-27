@@ -6,26 +6,26 @@ namespace {
 
 void initialize_turned(Pipeline& pipeline) {
     CHECK(pipeline.planner.dispatch(Init{}).ok());
-    CHECK(pipeline.planner.dispatch(Create{CreateGroup{"turned"}}).ok());
+    CHECK(pipeline.planner.dispatch(CreateGroup{"turned"}).ok());
     CHECK(pipeline.planner
-              .dispatch(Create{CreateRect{"under-turned", units(0), units(0),
+              .dispatch(CreateRect{"under-turned", units(0), units(0),
                                          units(10), units(10), std::nullopt,
-                                         SvgIdRef{"turned"}}})
+                                         SvgIdRef{"turned"}})
               .ok());
     CHECK(pipeline.planner
-              .dispatch(Set{SetTransform{SvgIdRef{"turned"}, rotated(90.0F)}})
+              .dispatch(Set<svg_editor::edit_field::Transform>{SvgIdRef{"turned"}, rotated(90.0F)})
               .ok());
 }
 
 void initialize_turned_leaf(Pipeline& pipeline) {
     initialize_turned(pipeline);
     CHECK(pipeline.planner
-              .dispatch(Create{CreateRect{"turned-leaf", units(0), units(0),
-                                         units(10), units(10), std::nullopt}})
+              .dispatch(CreateRect{"turned-leaf", units(0), units(0),
+                                         units(10), units(10), std::nullopt})
               .ok());
     CHECK(pipeline.planner
-              .dispatch(Set{SetTransform{SvgIdRef{"turned-leaf"},
-                                         rotated(90.0F)}})
+              .dispatch(Set<svg_editor::edit_field::Transform>{SvgIdRef{"turned-leaf"},
+                                         rotated(90.0F)})
               .ok());
 }
 

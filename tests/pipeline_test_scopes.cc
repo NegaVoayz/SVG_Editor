@@ -61,7 +61,7 @@ void test_group_transform_edit(Pipeline& pipeline) {
 void test_empty_group(Pipeline& pipeline) {
     // An empty container has no visible content to move, and changing its transform would
     // silently place whatever is inserted into it later. Both cascade and restrict refuse.
-    CHECK(pipeline.planner.dispatch(Create{CreateGroup{"empty-group"}}).ok());
+    CHECK(pipeline.planner.dispatch(CreateGroup{"empty-group"}).ok());
     CHECK(refused_with<fault::EmptyContainer>(
         pipeline.planner.dispatch(Move{SvgIdRef{"empty-group"}, units(1), units(0)})));
     CHECK(refused_with<fault::EmptyContainer>(pipeline.planner.dispatch(
@@ -76,10 +76,10 @@ void test_empty_group(Pipeline& pipeline) {
 void test_unit_conversion(Pipeline& pipeline) {
     // Units: mm and cm are one system and convert, in the unit the value was written
     // in; inches are the other system and are not mixed into it.
-    const Outcome ruler = pipeline.planner.dispatch(Create{CreateRect{"ruler", Length{2.0F, Length::Unit::Cm},
+    const Outcome ruler = pipeline.planner.dispatch(CreateRect{"ruler", Length{2.0F, Length::Unit::Cm},
                                                              Length{0.0F, Length::Unit::Mm},
                                                              Length{10.0F, Length::Unit::Mm},
-                                                             Length{10.0F, Length::Unit::Mm}, std::nullopt}});
+                                                             Length{10.0F, Length::Unit::Mm}, std::nullopt});
     CHECK(ruler.ok());
     CHECK(pipeline.planner.dispatch(Move{SvgIdRef{"ruler"}, Length{5.0F, Length::Unit::Mm}, Length{0.0F, Length::Unit::Mm},
                                 EditTarget::Params, EditScope::Restrict})
@@ -114,8 +114,8 @@ void test_incompatible_units(Pipeline& pipeline) {
     CHECK(!px_into_user_unit.ok());
     CHECK(refused_with<fault::IncompatibleLengths>(px_into_user_unit));
 
-    const Outcome relative = pipeline.planner.dispatch(Create{CreateRect{"relative", Percentage{50.0F}, Percentage{0.0F},
-                                                                units(1), units(1), std::nullopt}});
+    const Outcome relative = pipeline.planner.dispatch(CreateRect{"relative", Percentage{50.0F}, Percentage{0.0F},
+                                                                units(1), units(1), std::nullopt});
     CHECK(relative.ok());
     const Outcome into_percentage = pipeline.planner.dispatch(
         Move{SvgIdRef{"relative"}, units(1), units(0), EditTarget::Params, EditScope::Restrict});

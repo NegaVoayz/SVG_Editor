@@ -1,5 +1,8 @@
 #include "MatchCommon.hh"
 
+#include <algorithm>
+#include <array>
+#include <functional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -10,6 +13,7 @@ namespace {
 
 using plugin_detail::failure;
 using plugin_detail::success;
+using plugin_detail::write_field;
 
 std::span<const std::string> command_arguments(
     interpreter::ParsedCommandView command) {
@@ -51,40 +55,69 @@ std::optional<ir::Result> run(ir::Flow& flow, ir::Operation operation) {
     return std::nullopt;
 }
 
+std::optional<ir::Result> create_nodes(const MatchCreate& match, ir::Flow& flow) {
+    const std::vector<ir::Operation> creation{
+        ir::CreateNode{match.id, "svg:g", match.parent, match.parent_named},
+        ir::CreateNode{head_id(match.id), "svg:circle",
+                       ir::EntityRef::named(match.id), true},
+        ir::CreateNode{body_id(match.id), "svg:rect",
+                       ir::EntityRef::named(match.id), true},
+    };
+    for (const ir::Operation& operation : creation) {
+        if (std::optional<ir::Result> failed = run(flow, operation)) {
+            return failed;
+        }
+    }
+    return std::nullopt;
+}
+
+bool write_match(const MatchCreate& match,
+                 interpreter::IntentFlow& intents) {
+    const NodeRef match_ref{SvgIdRef{match.id}};
+    const NodeRef head_ref{SvgIdRef{head_id(match.id)}};
+    const NodeRef body_ref{SvgIdRef{body_id(match.id)}};
+    const DataKind kind = *DataKind::parse("match");
+    const Color red{Color::Named{Color::NamedColorId::Red}};
+    const Color yellow{Color::Named{Color::NamedColorId::Yellow}};
+    const std::array writes{
+        intents.execute(SetModelKind{match_ref, kind}).ok(),
+        write_field<edit_field::Transform>(
+            intents, match_ref, translated(match.x, match.y)),
+        write_field<edit_field::Cx>(intents, head_ref, user_length(0.0F)),
+        write_field<edit_field::Cy>(intents, head_ref, user_length(0.0F)),
+        write_field<edit_field::R>(intents, head_ref, user_length(1.0F)),
+        write_field<edit_field::Fill>(intents, head_ref, Paint{red}),
+        write_field<edit_field::X>(intents, body_ref, user_length(-0.5F)),
+        write_field<edit_field::Y>(intents, body_ref, user_length(-3.0F)),
+        write_field<edit_field::W>(intents, body_ref, user_length(1.0F)),
+        write_field<edit_field::H>(intents, body_ref, user_length(3.0F)),
+        write_field<edit_field::Fill>(intents, body_ref, Paint{yellow})};
+    return std::ranges::all_of(writes, std::identity{});
+}
+
+std::optional<ir::Result> build_match(const MatchCreate& match, ir::Flow& flow,
+                                     interpreter::IntentFlow& intents) {
+    if (std::optional<ir::Result> failed = create_nodes(match, flow)) {
+        return failed;
+    }
+    if (!write_match(match, intents)) {
+        return failure(plugin_id, "intent-refused",
+                       "the backend refused the match construction");
+    }
+    return std::nullopt;
+}
+
 }  // namespace
 
 interpreter::CommandResult create_match(interpreter::ParsedCommandView command,
-                                        ir::Flow& flow) {
+                                        ir::Flow& flow,
+                                        interpreter::IntentFlow& intents) {
     std::string error;
     const std::optional<MatchCreate> match =
         parse_arguments(command_arguments(command), error);
     if (!match) return failure(plugin_id, "parse", error);
-
-    const Color red{Color::Named{Color::NamedColorId::Red}};
-    const Color yellow{Color::Named{Color::NamedColorId::Yellow}};
-    const std::vector<ir::Operation> operations{
-        ir::CreateNode{match->id, "svg:g", match->parent, match->parent_named},
-        ir::WriteProperty{{match->id, "data-kind"}, std::string{"match"}},
-        ir::WriteProperty{{match->id, "transform"},
-                          translated(match->x, match->y)},
-        ir::CreateNode{head_id(match->id), "svg:circle",
-                       ir::EntityRef::named(match->id), true},
-        ir::WriteProperty{{head_id(match->id), "cx"}, user_length(0.0F)},
-        ir::WriteProperty{{head_id(match->id), "cy"}, user_length(0.0F)},
-        ir::WriteProperty{{head_id(match->id), "r"}, user_length(1.0F)},
-        ir::WriteProperty{{head_id(match->id), "fill"}, Paint{red}},
-        ir::CreateNode{body_id(match->id), "svg:rect",
-                       ir::EntityRef::named(match->id), true},
-        ir::WriteProperty{{body_id(match->id), "x"}, user_length(-0.5F)},
-        ir::WriteProperty{{body_id(match->id), "y"}, user_length(-3.0F)},
-        ir::WriteProperty{{body_id(match->id), "w"}, user_length(1.0F)},
-        ir::WriteProperty{{body_id(match->id), "h"}, user_length(3.0F)},
-        ir::WriteProperty{{body_id(match->id), "fill"}, Paint{yellow}},
-    };
-    for (const ir::Operation& operation : operations) {
-        if (std::optional<ir::Result> failed = run(flow, operation)) {
-            return std::move(*failed);
-        }
+    if (std::optional<ir::Result> failed = build_match(*match, flow, intents)) {
+        return std::move(*failed);
     }
     return success("match", "match#" + match->id + " created");
 }

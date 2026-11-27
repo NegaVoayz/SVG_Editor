@@ -30,10 +30,9 @@ inline svg_editor::ir::Entity trace_entity(std::string id) {
         std::move(id), "svg:g", "g", {}, {}, {}};
 }
 
-class TraceFlow final : public svg_editor::ir::ReadFlow {
-public:
+struct TraceFlow {
     svg_editor::ir::Result execute(
-        const svg_editor::ir::Operation& operation) override {
+        const svg_editor::ir::Operation& operation) {
         operations.push_back(svg_editor::ir::operation_kind(operation));
         using namespace svg_editor;
         if (const auto* show = std::get_if<ir::Show>(&operation)) {
@@ -66,6 +65,11 @@ public:
             ir::Failure{"", "unexpected", "unexpected trace operation"}};
     }
 
+    static svg_editor::ir::Result callback(
+        void* context, const svg_editor::ir::Operation& operation) {
+        return static_cast<TraceFlow*>(context)->execute(operation);
+    }
+
     std::vector<svg_editor::ir::OperationKind> operations;
     std::vector<bool> raw_projection;
 };
@@ -79,7 +83,7 @@ struct Sample {
 
 inline const auto& samples() {
     using namespace svg_editor;
-    static const std::array<Sample, 25> values{{
+    static const std::array<Sample, 24> values{{
         {ir::CreateNode{"", "svg:g"}, ir::OperationKind::CreateNode,
          ir::Access::ReadWrite, ir::Level::Tree},
         {ir::Delete{}, ir::OperationKind::Delete, ir::Access::ReadWrite,
@@ -102,8 +106,6 @@ inline const auto& samples() {
          ir::Access::ReadWrite, ir::Level::Property},
         {ir::ReadProperty{}, ir::OperationKind::ReadProperty, ir::Access::Read,
          ir::Level::Property},
-        {ir::WriteProperty{}, ir::OperationKind::WriteProperty,
-         ir::Access::Write, ir::Level::Property},
         {ir::Undo{}, ir::OperationKind::Undo, ir::Access::ReadWrite,
          ir::Level::Tree},
         {ir::Redo{}, ir::OperationKind::Redo, ir::Access::ReadWrite,

@@ -4,10 +4,12 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "Intent.hh"
+#include "InterpreterApi.hh"
 #include "Operation.hh"
 
 namespace svg_editor::plugin_detail {
@@ -29,97 +31,96 @@ inline EditScope backend_scope(ir::EditScope scope) {
     return scopes[static_cast<std::size_t>(scope)];
 }
 
-struct StructuralIntentVisitor {
-    std::optional<TreeIntent> operator()(const ir::Move& value) const {
-        return TreeIntent{Move{
+struct StructuralExecutor {
+    interpreter::IntentFlow& intents;
+
+    std::optional<Outcome> operator()(const ir::Move& value) const {
+        return intents.execute(Move{
             backend_ref(value.node), value.dx, value.dy,
-            backend_target(value.target), backend_scope(value.scope)}};
+            backend_target(value.target), backend_scope(value.scope)});
     }
-    std::optional<TreeIntent> operator()(const ir::ScaleBy& value) const {
-        return TreeIntent{ScaleBy{
+    std::optional<Outcome> operator()(const ir::ScaleBy& value) const {
+        return intents.execute(ScaleBy{
             backend_ref(value.node), value.factor,
-            backend_target(value.target), backend_scope(value.scope)}};
+            backend_target(value.target), backend_scope(value.scope)});
     }
-    std::optional<TreeIntent> operator()(const ir::Delete& value) const {
-        return TreeIntent{Delete{backend_ref(value.node)}};
+    std::optional<Outcome> operator()(const ir::Delete& value) const {
+        return intents.execute(Delete{backend_ref(value.node)});
     }
-    std::optional<TreeIntent> operator()(const ir::Group& value) const {
+    std::optional<Outcome> operator()(const ir::Group& value) const {
         std::vector<NodeRef> nodes;
         nodes.reserve(value.nodes.size());
         for (const ir::EntityRef& node : value.nodes) {
             nodes.push_back(backend_ref(node));
         }
-        return TreeIntent{Group{value.id, std::move(nodes)}};
+        return intents.execute(Group{value.id, std::move(nodes)});
     }
-    std::optional<TreeIntent> operator()(const ir::Ungroup& value) const {
-        return TreeIntent{Ungroup{backend_ref(value.node)}};
+    std::optional<Outcome> operator()(const ir::Ungroup& value) const {
+        return intents.execute(Ungroup{backend_ref(value.node)});
     }
-    std::optional<TreeIntent> operator()(const ir::Front& value) const {
-        return TreeIntent{Front{backend_ref(value.node)}};
+    std::optional<Outcome> operator()(const ir::Front& value) const {
+        return intents.execute(Front{backend_ref(value.node)});
     }
-    std::optional<TreeIntent> operator()(const ir::Back& value) const {
-        return TreeIntent{Back{backend_ref(value.node)}};
+    std::optional<Outcome> operator()(const ir::Back& value) const {
+        return intents.execute(Back{backend_ref(value.node)});
     }
-    std::optional<TreeIntent> operator()(const ir::AddTo& value) const {
-        return TreeIntent{AddTo{backend_ref(value.parent),
-                                backend_ref(value.node)}};
+    std::optional<Outcome> operator()(const ir::AddTo& value) const {
+        return intents.execute(AddTo{backend_ref(value.parent),
+                                     backend_ref(value.node)});
     }
-    std::optional<TreeIntent> operator()(const ir::SetProperty&) const {
+    std::optional<Outcome> operator()(const ir::CreateNode&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::CreateNode&) const {
+    std::optional<Outcome> operator()(const ir::SetProperty&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::ReadProperty&) const {
+    std::optional<Outcome> operator()(const ir::ReadProperty&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::WriteProperty&) const {
+    std::optional<Outcome> operator()(const ir::Undo&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::Undo&) const {
+    std::optional<Outcome> operator()(const ir::Redo&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::Redo&) const {
+    std::optional<Outcome> operator()(const ir::Checkout&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::Checkout&) const {
+    std::optional<Outcome> operator()(const ir::SetCanvas&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::SetCanvas&) const {
+    std::optional<Outcome> operator()(const ir::Init&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::Init&) const {
+    std::optional<Outcome> operator()(const ir::Show&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::Show&) const {
+    std::optional<Outcome> operator()(const ir::ShowChildren&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::ShowChildren&) const {
+    std::optional<Outcome> operator()(const ir::ShowHistory&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::ShowHistory&) const {
+    std::optional<Outcome> operator()(const ir::Read&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::Read&) const {
+    std::optional<Outcome> operator()(const ir::Save&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::Save&) const {
+    std::optional<Outcome> operator()(const ir::HasChanged&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::HasChanged&) const {
+    std::optional<Outcome> operator()(const ir::Brief&) const {
         return std::nullopt;
     }
-    std::optional<TreeIntent> operator()(const ir::Brief&) const {
-        return std::nullopt;
-    }
-    std::optional<TreeIntent> operator()(const ir::ListDirectory&) const {
+    std::optional<Outcome> operator()(const ir::ListDirectory&) const {
         return std::nullopt;
     }
 };
 
-inline std::optional<TreeIntent> structural_intent(
-    const ir::Operation& operation) {
-    return std::visit(StructuralIntentVisitor{}, operation);
+inline std::optional<Outcome> execute_structural(
+    const ir::Operation& operation, interpreter::IntentFlow& intents) {
+    return std::visit(StructuralExecutor{intents}, operation);
 }
 
 struct StructuralSummaryVisitor {
@@ -162,9 +163,6 @@ struct StructuralSummaryVisitor {
         return std::nullopt;
     }
     std::optional<std::string> operator()(const ir::ReadProperty&) const {
-        return std::nullopt;
-    }
-    std::optional<std::string> operator()(const ir::WriteProperty&) const {
         return std::nullopt;
     }
     std::optional<std::string> operator()(const ir::Undo&) const {

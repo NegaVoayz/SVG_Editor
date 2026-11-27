@@ -1,5 +1,5 @@
 # The plugin API is header-only so a command DLL needs no host symbols. The runtime links
-# the Planner and implements the guarded session the DLL calls through its virtual table.
+# the Planner and installs plain callbacks for the guarded sessions the DLL calls.
 add_library(PluginApi INTERFACE)
 add_library(SvgEditor::PluginApi ALIAS PluginApi)
 target_include_directories(PluginApi INTERFACE

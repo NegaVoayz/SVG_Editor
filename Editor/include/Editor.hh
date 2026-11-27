@@ -42,13 +42,25 @@ public:
     // One change intent, one transaction. The dispatch is on the type of the
     // intent, so an intent this cannot translate is a build error rather than a
     // branch that quietly does nothing.
-    Outcome translate(const ChangeIntent& intent);
+    template<svg_editor::intent::ChangeIntent Intent>
+        requires (!svg_editor::intent::HistoryIntent<Intent>)
+    Outcome translate(const Intent& intent) {
+        return translate_change(ChangeCall{&intent, &invoke<Intent>});
+    }
+
+    template<svg_editor::intent::HistoryIntent Intent>
+    Outcome translate(const Intent& intent) {
+        return translate_history(ChangeCall{&intent, &invoke<Intent>});
+    }
 
     // A translator-owned transaction. Every staged command and every read shares this
     // scope, so a flow can branch on the result of a write it has just issued.
     void begin_transaction();
     [[nodiscard]] bool transaction_open() const { return flow_transaction_.has_value(); }
-    Outcome stage(const ChangeIntent& intent);
+    template<svg_editor::intent::TreeIntent Intent>
+    Outcome stage(const Intent& intent) {
+        return stage_change(ChangeCall{&intent, &invoke<Intent>});
+    }
     void commit_transaction(event::EditEvent event, std::size_t steps = 1);
     void rollback_transaction();
 
@@ -70,6 +82,20 @@ public:
     void refresh_history();
 
 private:
+    struct ChangeCall {
+        const void* intent;
+        Outcome (*apply)(Editor&, const void*);
+    };
+
+    template<typename Intent>
+    static Outcome invoke(Editor& editor, const void* intent) {
+        return editor.handle(*static_cast<const Intent*>(intent));
+    }
+
+    Outcome translate_change(const ChangeCall& call);
+    Outcome translate_history(const ChangeCall& call);
+    Outcome stage_change(const ChangeCall& call);
+
     // Which translation answers an instruction is a question about the type of the
     // instruction, and this is the whole of the answer: an instruction that brings an
     // element is answered by create(), one body for every kind of element, and an
@@ -86,6 +112,32 @@ private:
                       "the Editor has no translation for this intent");
         return refused(Kind::Change, fault::InternalError{});
     }
+
+    Outcome handle(const CreateRect& intent);
+    Outcome handle(const CreateCircle& intent);
+    Outcome handle(const CreateEllipse& intent);
+    Outcome handle(const CreateLine& intent);
+    Outcome handle(const CreatePolygon& intent);
+    Outcome handle(const CreateText& intent);
+    Outcome handle(const CreateGroup& intent);
+    Outcome handle(const CreateContainer& intent);
+    Outcome handle(const CreateTextContainer& intent);
+    Outcome handle(const Delete& intent);
+    Outcome handle(const AddTo& intent);
+    Outcome handle(const Front& intent);
+    Outcome handle(const Back& intent);
+    Outcome handle(const Group& intent);
+    Outcome handle(const Ungroup& intent);
+    Outcome handle(const Move& intent);
+    Outcome handle(const ScaleBy& intent);
+    Outcome handle(const SetCanvas& intent);
+    Outcome handle(const SetModelKind& intent);
+    Outcome handle(const Undo& intent);
+    Outcome handle(const Redo& intent);
+    Outcome handle(const Checkout& intent);
+
+    template<svg_editor::edit_field::FieldLike Field>
+    Outcome handle(const Set<Field>& intent);
 
     // A reference turned into a node, or the refusal for one that names nothing.
     std::expected<Id, Refusal> resolve(const NodeRef& reference) const;
@@ -150,3 +202,5 @@ private:
     CommitId flow_before_commit_ = 0;
     bool clear_history_after_edit_ = false;
 };
+
+#include "../src/SetTranslation.hh"

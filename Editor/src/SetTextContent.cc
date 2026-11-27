@@ -1,7 +1,12 @@
-#include "SetShared.hh"
+#include "SetSupport.hh"
 
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
+
+#include "Naming.hh"
 
 namespace svg_editor::editor_set {
 
@@ -75,69 +80,6 @@ Outcome set_text(Transaction& document, Id node, const std::string& value,
                                   std::get<PlainText>(*payload), value);
     }
     return text_parent_result(document, node, value, attribute);
-}
-
-Outcome apply(Transaction& document, Id node, const SetDx& intent) {
-    if (std::optional<Refusal> problem = finite_value(SetDx::name, intent.value)) {
-        return refused(Kind::Change, std::move(*problem));
-    }
-    return set_element(document, node, intent, [&intent](SVGNode& element) {
-        if (!std::holds_alternative<Text>(element.data)) return false;
-        std::get<Text>(element.data).common.dx =
-            maybe_length_percentage(intent.value);
-        return true;
-    });
-}
-
-Outcome apply(Transaction& document, Id node, const SetDy& intent) {
-    if (std::optional<Refusal> problem = finite_value(SetDy::name, intent.value)) {
-        return refused(Kind::Change, std::move(*problem));
-    }
-    return set_element(document, node, intent, [&intent](SVGNode& element) {
-        if (!std::holds_alternative<Text>(element.data)) return false;
-        std::get<Text>(element.data).common.dy =
-            maybe_length_percentage(intent.value);
-        return true;
-    });
-}
-
-Outcome apply(Transaction& document, Id node, const SetTextAnchor& intent) {
-    return set_element(document, node, intent, [&intent](SVGNode& element) {
-        if (!std::holds_alternative<Text>(element.data)) return false;
-        std::get<Text>(element.data).common.text_anchor = intent.value;
-        return true;
-    });
-}
-
-Outcome apply(Transaction& document, Id node, const SetFontSize& intent) {
-    if (std::optional<Refusal> problem =
-            nonnegative(SetFontSize::name, intent.value)) {
-        return refused(Kind::Change, std::move(*problem));
-    }
-    return set_element(document, node, intent, [&intent](SVGNode& element) {
-        if (!std::holds_alternative<Text>(element.data)) return false;
-        std::get<Text>(element.data).common.font_size =
-            maybe_length_percentage(intent.value);
-        return true;
-    });
-}
-
-Outcome apply(Transaction& document, Id node, const SetHref& intent) {
-    return set_element(document, node, intent, [&intent](SVGNode& element) {
-        if (!std::holds_alternative<Text>(element.data)) return false;
-        Text& text = std::get<Text>(element.data);
-        if (!std::holds_alternative<Text::Path>(text.specific)) return false;
-        std::get<Text::Path>(text.specific).href = intent.value;
-        return true;
-    });
-}
-
-Outcome apply(Transaction& document, Id node, const SetText& intent) {
-    return set_text(document, node, intent.value, SetText::name);
-}
-
-Outcome apply(Transaction& document, Id node, const SetContent& intent) {
-    return set_text(document, node, intent.value, SetContent::name);
 }
 
 }  // namespace svg_editor::editor_set

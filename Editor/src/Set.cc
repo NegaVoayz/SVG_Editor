@@ -5,22 +5,9 @@
 #include "Naming.hh"
 #include "NodeRef.hh"
 #include "Outcome.hh"
-#include "SetSupport.hh"
 #include "Translations.hh"
 
-template<> Outcome Editor::handle<Set>(const Set& intent) {
-    const NodeRef reference =
-        std::visit([](const auto& attribute) { return attribute.node; }, intent);
-    const std::expected<Id, Refusal> node = resolve(reference);
-    if (!node) return refused(Kind::Change, node.error());
-    return std::visit(
-        [this, node = *node](const auto& attribute) {
-            return svg_editor::editor_set::apply(transaction(), node, attribute);
-        },
-        intent);
-}
-
-template<> Outcome Editor::handle<SetModelKind>(const SetModelKind& intent) {
+Outcome Editor::handle(const SetModelKind& intent) {
     const std::expected<Id, Refusal> node = resolve(intent.node);
     if (!node) return refused(Kind::Change, node.error());
 

@@ -13,6 +13,9 @@
 #include <variant>
 #include <vector>
 
+#include "BasicCreateIntents.hh"
+#include "BasicDescriptors.hh"
+
 namespace svg_editor::basic_plugin {
 
 namespace {
@@ -30,203 +33,30 @@ struct StringHash {
 template<typename T>
 using StringMap =
     std::unordered_map<std::string_view, T, StringHash, std::equal_to<>>;
-using DescriptorMap = StringMap<ir::TypeDescriptor>;
+using CreateMap = StringMap<interpreter::CreateFunction>;
 using FieldSet = std::unordered_set<std::string_view, StringHash, std::equal_to<>>;
 
-const DescriptorMap& container_descriptors() {
-    static const DescriptorMap values{
-        {"svg:svg",
-         {"svg:svg",
-          "svg:svg",
-          "svg",
-          {{"width", ir::ValueKind::Length},
-           {"height", ir::ValueKind::Length},
-           {"viewBox", ir::ValueKind::ViewBox},
-           {"xmlns", ir::ValueKind::Text},
-           {"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform}}}},
-        {"svg:g",
-         {"svg:g",
-          "svg:g",
-          "g",
-          {{"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform}}}},
-        {"svg:defs",
-         {"svg:defs",
-          "svg:defs",
-          "defs",
-          {{"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform}}}},
-        {"svg:symbol",
-         {"svg:symbol",
-          "svg:symbol",
-          "symbol",
-          {{"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform}}}},
-        {"svg:switch",
-         {"svg:switch",
-          "svg:switch",
-          "switch",
-          {{"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform}}}},
+const CreateMap& create_callbacks() {
+    static const CreateMap values{
+        {"svg:rect", &create_rect_intent},
+        {"svg:circle", &create_circle_intent},
+        {"svg:ellipse", &create_ellipse_intent},
+        {"svg:line", &create_line_intent},
+        {"svg:polygon", &create_polygon_intent},
+        {"svg:text", &create_text_intent},
+        {"svg:g", &create_group_intent},
+        {"svg:defs", &create_defs_intent},
+        {"svg:symbol", &create_symbol_intent},
+        {"svg:switch", &create_switch_intent},
+        {"svg:tspan", &create_span_intent},
+        {"svg:textPath", &create_text_path_intent},
     };
     return values;
 }
 
-const DescriptorMap& round_shape_descriptors() {
-    static const DescriptorMap values{
-        {"svg:rect",
-         {"svg:rect",
-          "svg:rect",
-          "rect",
-          {{"x", ir::ValueKind::Length},
-           {"y", ir::ValueKind::Length},
-           {"w", ir::ValueKind::Length},
-           {"h", ir::ValueKind::Length},
-           {"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform}}}},
-        {"svg:circle",
-         {"svg:circle",
-          "svg:circle",
-          "circle",
-          {{"cx", ir::ValueKind::Length},
-           {"cy", ir::ValueKind::Length},
-           {"r", ir::ValueKind::Length},
-           {"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform}}}},
-        {"svg:ellipse",
-         {"svg:ellipse",
-          "svg:ellipse",
-          "ellipse",
-          {{"cx", ir::ValueKind::Length},
-           {"cy", ir::ValueKind::Length},
-           {"rx", ir::ValueKind::Length},
-           {"ry", ir::ValueKind::Length},
-           {"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform}}}},
-    };
-    return values;
-}
-
-const DescriptorMap& line_polygon_descriptors() {
-    static const DescriptorMap values{
-        {"svg:line",
-         {"svg:line",
-          "svg:line",
-          "line",
-          {{"x1", ir::ValueKind::Length},
-           {"y1", ir::ValueKind::Length},
-           {"x2", ir::ValueKind::Length},
-           {"y2", ir::ValueKind::Length},
-           {"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform}}}},
-        {"svg:polygon",
-         {"svg:polygon",
-          "svg:polygon",
-          "polygon",
-          {{"points", ir::ValueKind::Points},
-           {"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform}}}},
-    };
-    return values;
-}
-
-const DescriptorMap& text_descriptors() {
-    static const DescriptorMap values{
-        {"svg:text",
-         {"svg:text",
-          "svg:text",
-          "text",
-          {{"x", ir::ValueKind::Length},
-           {"y", ir::ValueKind::Length},
-           {"dx", ir::ValueKind::Length},
-           {"dy", ir::ValueKind::Length},
-           {"text-anchor", ir::ValueKind::TextAnchor},
-           {"font-size", ir::ValueKind::Length},
-           {"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform},
-           {"text", ir::ValueKind::Text}}}},
-        {"svg:tspan",
-         {"svg:tspan",
-          "svg:tspan",
-          "tspan",
-          {{"x", ir::ValueKind::Length},
-           {"y", ir::ValueKind::Length},
-           {"dx", ir::ValueKind::Length},
-           {"dy", ir::ValueKind::Length},
-           {"text-anchor", ir::ValueKind::TextAnchor},
-           {"font-size", ir::ValueKind::Length},
-           {"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform},
-           {"text", ir::ValueKind::Text}}}},
-        {"svg:textPath",
-         {"svg:textPath",
-          "svg:textPath",
-          "textPath",
-          {{"startOffset", ir::ValueKind::Length},
-           {"href", ir::ValueKind::Text},
-           {"fill", ir::ValueKind::Paint},
-           {"stroke", ir::ValueKind::Paint},
-           {"stroke-width", ir::ValueKind::Length},
-           {"class", ir::ValueKind::Text},
-           {"opacity", ir::ValueKind::Number},
-           {"transform", ir::ValueKind::Transform},
-           {"text", ir::ValueKind::Text}}}},
-    };
-    return values;
-}
-
-std::array<const DescriptorMap*, 4> descriptor_groups() {
-    return {&container_descriptors(), &round_shape_descriptors(),
-            &line_polygon_descriptors(), &text_descriptors()};
+interpreter::CreateFunction create_callback(std::string_view type) {
+    const auto found = create_callbacks().find(type);
+    return found == create_callbacks().end() ? nullptr : found->second;
 }
 
 const StringMap<FieldSet>& fields() {
@@ -261,10 +91,11 @@ const StringMap<FieldSet>& fields() {
 }
 
 void register_group(interpreter::DataPluginSet& data,
-                    const DescriptorMap& group) {
+                    const detail::DescriptorMap& group) {
     for (const auto& [type, descriptor] : group) {
         if (!data.add(interpreter::DataRegistration{
-                std::string{plugin_id}, descriptor, {}, nullptr})) {
+                std::string{plugin_id}, descriptor, {},
+                nullptr, create_callback(type)})) {
             throw std::runtime_error("could not register SVG type " +
                                      std::string{type});
         }
@@ -274,7 +105,7 @@ void register_group(interpreter::DataPluginSet& data,
 }  // namespace
 
 const ir::TypeDescriptor* descriptor_of(std::string_view type) {
-    for (const DescriptorMap* group : descriptor_groups()) {
+    for (const detail::DescriptorMap* group : detail::descriptor_groups()) {
         const auto found = group->find(type);
         if (found != group->end()) return &found->second;
     }
@@ -287,7 +118,7 @@ bool field_allowed(std::string_view type, std::string_view field) {
 }
 
 void register_data(interpreter::DataPluginSet& data) {
-    for (const DescriptorMap* group : descriptor_groups()) {
+    for (const detail::DescriptorMap* group : detail::descriptor_groups()) {
         register_group(data, *group);
     }
 }

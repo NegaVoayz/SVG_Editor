@@ -15,11 +15,11 @@ add_library(Interpreter
     src/InterpreterRegistration.cc
     src/InterpreterProjection.cc
     src/InterpreterProjectionViews.cc
+    src/InterpreterRawProjection.cc
     src/InterpreterProperties.cc
     src/InterpreterResults.cc
     src/InterpreterSessions.cc
     src/InterpreterTyped.cc
-    src/OperationTranslation.cc
     src/PresentationEvent.cc
     src/PresentationEventText.cc
     src/PresentationRefusal.cc

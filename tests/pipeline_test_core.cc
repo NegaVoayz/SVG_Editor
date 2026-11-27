@@ -12,7 +12,7 @@ void test_startup(Pipeline& pipeline) {
     CHECK(refused_with<fault::NoDocument>(before_init));
     CHECK(refused_with<fault::NoDocument>(
         pipeline.planner.dispatch(HasChanged{SvgIdRef{"nothing"}})));
-    const Outcome change_before_init = pipeline.planner.dispatch(Create{CreateGroup{"early"}});
+    const Outcome change_before_init = pipeline.planner.dispatch(CreateGroup{"early"});
     CHECK(!change_before_init.ok());
     CHECK(change_before_init.kind == Kind::Change);
     CHECK(refused_with<fault::NoDocument>(change_before_init));
@@ -44,8 +44,8 @@ void test_startup(Pipeline& pipeline) {
     CHECK(!zero_canvas.ok());
     CHECK(refused_with<fault::NonPositiveCanvas>(zero_canvas));
     const Outcome negative_rect =
-        pipeline.planner.dispatch(Create{CreateRect{"negative", units(0), units(0), Length{-1.0F, Length::Unit::UserUnit},
-                                          units(1), std::nullopt}});
+        pipeline.planner.dispatch(CreateRect{"negative", units(0), units(0), Length{-1.0F, Length::Unit::UserUnit},
+                                          units(1), std::nullopt});
     CHECK(!negative_rect.ok());
     CHECK(refused_with<fault::NegativeDimension>(negative_rect));
     CHECK(pipeline.document.find("negative") == std::nullopt);
@@ -54,7 +54,7 @@ void test_startup(Pipeline& pipeline) {
 
 void test_change_views(Pipeline& pipeline) {
     // a change goes through the Editor, and one instruction is one transaction
-    const Outcome created = pipeline.planner.dispatch(Create{CreateGroup{"layer"}});
+    const Outcome created = pipeline.planner.dispatch(CreateGroup{"layer"});
     CHECK(created.ok());
     CHECK(created.kind == Kind::Change);
     CHECK(happened_with<event::Created>(created));
@@ -73,7 +73,7 @@ void test_change_views(Pipeline& pipeline) {
     CHECK(pipeline.document.depth() == depth_before_change_check);
 
     const Outcome shape = pipeline.planner.dispatch(
-        Create{CreateRect{"box", units(0), units(0), units(10), units(10), Color{Color::RGB{255, 0, 0}}}});
+        CreateRect{"box", units(0), units(0), units(10), units(10), Color{Color::RGB{255, 0, 0}}});
     CHECK(shape.ok());
     CHECK(child_ids(pipeline.document, pipeline.document.root()).size() == 2);
     const Outcome root_children = pipeline.planner.dispatch(ShowChildren{RootRef{}});

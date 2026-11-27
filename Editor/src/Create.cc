@@ -251,48 +251,40 @@ Outcome Editor::create(const T& intent) {
                     event::Created{name_of(edit, node), name_of(edit, *parent), parent_named});
 }
 
-// The second level of the dispatch: a create is one instruction, and which element it builds
-// is the next question. Each kind comes back to handle(), where the builder it has is what
-// answers it. create() is defined in this file, so the visit below is also what instantiates
-// it for every kind - the kinds are the alternatives of Create, and nothing is listed twice.
-template<> Outcome Editor::handle<Create>(const Create& intent) {
-    return std::visit([this](const auto& element) { return handle(element); }, intent);
-}
-
-template<> Outcome Editor::handle<CreateRect>(const CreateRect& intent) {
+Outcome Editor::handle(const CreateRect& intent) {
     return create(intent);
 }
 
-template<> Outcome Editor::handle<CreateCircle>(const CreateCircle& intent) {
+Outcome Editor::handle(const CreateCircle& intent) {
     return create(intent);
 }
 
-template<> Outcome Editor::handle<CreateEllipse>(const CreateEllipse& intent) {
+Outcome Editor::handle(const CreateEllipse& intent) {
     return create(intent);
 }
 
-template<> Outcome Editor::handle<CreateLine>(const CreateLine& intent) {
+Outcome Editor::handle(const CreateLine& intent) {
     return create(intent);
 }
 
-template<> Outcome Editor::handle<CreatePolygon>(const CreatePolygon& intent) {
+Outcome Editor::handle(const CreatePolygon& intent) {
     return create(intent);
 }
 
-template<> Outcome Editor::handle<CreateText>(const CreateText& intent) {
+Outcome Editor::handle(const CreateText& intent) {
     return create(intent);
 }
 
-template<> Outcome Editor::handle<CreateGroup>(const CreateGroup& intent) {
+Outcome Editor::handle(const CreateGroup& intent) {
     return create(intent);
 }
 
-template<> Outcome Editor::handle<CreateContainer>(
+Outcome Editor::handle(
     const CreateContainer& intent) {
     return create(intent);
 }
 
-template<> Outcome Editor::handle<CreateTextContainer>(
+Outcome Editor::handle(
     const CreateTextContainer& intent) {
     return create(intent);
 }

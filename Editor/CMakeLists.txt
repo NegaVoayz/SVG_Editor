@@ -18,12 +18,8 @@ add_library(Editor
     src/Structure.cc
     src/Payload.cc
     src/Set.cc
-    src/SetCanvas.cc
-    src/SetGeometry.cc
-    src/SetPaint.cc
-    src/SetShape.cc
     src/SetShared.cc
-    src/SetText.cc
+    src/SetTextContent.cc
     src/History.cc
     src/Naming.cc
     src/Geometry.cc)

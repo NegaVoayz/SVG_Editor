@@ -1,8 +1,11 @@
 #pragma once
 
+#include <array>
+#include <concepts>
 #include <optional>
 #include <string>
-#include <variant>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "EditAttributes.hh"
@@ -101,12 +104,6 @@ struct Front {
 struct Back {
     NodeRef node;
 };
-
-using Create =
-    std::variant<CreateRect, CreateCircle, CreateEllipse, CreateLine,
-                 CreatePolygon, CreateText, CreateGroup, CreateContainer,
-                 CreateTextContainer>;
-
 struct Undo {};
 struct Redo {};
 struct Checkout {
@@ -139,20 +136,4 @@ struct Save {
 };
 struct ListDirectory {};
 
-using Intent =
-    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front,
-                 Back, Set, SetModelKind, Undo, Redo, Checkout, SetCanvas, Init,
-                 ShowChildren, Show, ShowHistory, Read, Save, HasChanged,
-                 ListDirectory>;
-
-using ReadIntent = std::variant<ShowChildren, Show, HasChanged>;
-
-using TreeIntent =
-    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front,
-                 Back, Set, SetModelKind>;
-
-using FileIntent = std::variant<Init, Read, Save, ListDirectory>;
-
-using ChangeIntent =
-    std::variant<Create, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front,
-                 Back, Set, SetModelKind, SetCanvas, Undo, Redo, Checkout>;
+#include "IntentCatalog.hh"

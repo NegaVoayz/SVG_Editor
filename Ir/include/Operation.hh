@@ -129,7 +129,7 @@ struct ListDirectory {
 
 using Operation =
     std::variant<CreateNode, Delete, Move, ScaleBy, Group, Ungroup, AddTo, Front, Back, SetProperty,
-                 ReadProperty, WriteProperty, Undo, Redo, Checkout, SetCanvas, Init,
+                 ReadProperty, Undo, Redo, Checkout, SetCanvas, Init,
                  Show, ShowChildren, ShowHistory, Read, Save, HasChanged, Brief,
                  ListDirectory>;
 
@@ -145,20 +145,33 @@ inline Level operation_level(const Operation& operation) {
     return std::visit([](const auto& value) { return value.level; }, operation);
 }
 
-// A command supplies this interface while a top-level operation runs. Every query is
-// evaluated immediately against the transaction's staged view, and every write is staged
-// in the same transaction. The implementer owns commit and rollback.
-class Flow {
-public:
-    virtual ~Flow() = default;
-    virtual Result execute(const Operation& operation) = 0;
-    [[nodiscard]] virtual bool writable() const = 0;
+using OperationCallback = Result (*)(void*, const Operation&);
+
+// A command supplies this concrete facade while an operation runs. The callback is a
+// typed ABI seam, not a polymorphic host object: it owns no vtable and immediately
+// re-enters the closed host implementation through the opaque context.
+struct ReadFlow {
+    void* context = nullptr;
+    OperationCallback execute_operation = nullptr;
+
+    Result execute(const Operation& operation) const {
+        return execute_operation(context, operation);
+    }
 };
 
-class ReadFlow {
-public:
-    virtual ~ReadFlow() = default;
-    virtual Result execute(const Operation& operation) = 0;
+struct Flow {
+    void* context = nullptr;
+    OperationCallback execute_operation = nullptr;
+    bool can_write = false;
+
+    Result execute(const Operation& operation) const {
+        return execute_operation(context, operation);
+    }
+
+    [[nodiscard]] bool writable() const { return can_write; }
 };
+
+static_assert(!std::is_polymorphic_v<ReadFlow>);
+static_assert(!std::is_polymorphic_v<Flow>);
 
 }  // namespace svg_editor::ir

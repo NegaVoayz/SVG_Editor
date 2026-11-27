@@ -1,6 +1,8 @@
 #pragma once
 
-#include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
 
 #include "Document.hh"
 #include "Intent.hh"
@@ -8,37 +10,26 @@
 
 namespace svg_editor::editor_set {
 
-Outcome apply(Transaction& document, Id node, const SetX& intent);
-Outcome apply(Transaction& document, Id node, const SetY& intent);
-Outcome apply(Transaction& document, Id node, const SetW& intent);
-Outcome apply(Transaction& document, Id node, const SetH& intent);
-Outcome apply(Transaction& document, Id node, const SetCx& intent);
-Outcome apply(Transaction& document, Id node, const SetCy& intent);
-Outcome apply(Transaction& document, Id node, const SetR& intent);
-Outcome apply(Transaction& document, Id node, const SetRx& intent);
-Outcome apply(Transaction& document, Id node, const SetRy& intent);
-Outcome apply(Transaction& document, Id node, const SetX1& intent);
-Outcome apply(Transaction& document, Id node, const SetY1& intent);
-Outcome apply(Transaction& document, Id node, const SetX2& intent);
-Outcome apply(Transaction& document, Id node, const SetY2& intent);
-Outcome apply(Transaction& document, Id node, const SetDx& intent);
-Outcome apply(Transaction& document, Id node, const SetDy& intent);
-Outcome apply(Transaction& document, Id node, const SetStrokeWidth& intent);
-Outcome apply(Transaction& document, Id node, const SetWidth& intent);
-Outcome apply(Transaction& document, Id node, const SetHeight& intent);
-Outcome apply(Transaction& document, Id node, const SetStartOffset& intent);
-Outcome apply(Transaction& document, Id node, const SetXmlns& intent);
-Outcome apply(Transaction& document, Id node, const SetViewBox& intent);
-Outcome apply(Transaction& document, Id node, const SetTextAnchor& intent);
-Outcome apply(Transaction& document, Id node, const SetFontSize& intent);
-Outcome apply(Transaction& document, Id node, const SetClass& intent);
-Outcome apply(Transaction& document, Id node, const SetFill& intent);
-Outcome apply(Transaction& document, Id node, const SetStroke& intent);
-Outcome apply(Transaction& document, Id node, const SetOpacity& intent);
-Outcome apply(Transaction& document, Id node, const SetTransform& intent);
-Outcome apply(Transaction& document, Id node, const SetHref& intent);
-Outcome apply(Transaction& document, Id node, const SetText& intent);
-Outcome apply(Transaction& document, Id node, const SetContent& intent);
-Outcome apply(Transaction& document, Id node, const SetPoints& intent);
+std::optional<Refusal> finite_value(std::string_view attribute,
+                                    LengthPercentage value);
+std::optional<Refusal> nonnegative(std::string_view attribute,
+                                   LengthPercentage value);
+std::optional<Refusal> view_box_problem(const Container::ViewBox& box);
+std::optional<Refusal> opacity_problem(float value);
+
+std::string attribute_value_text(const LengthPercentage& value);
+std::string attribute_value_text(float value);
+std::string attribute_value_text(const std::string& value);
+std::string attribute_value_text(const Paint& value);
+std::string attribute_value_text(const std::vector<Shape::Point>& value);
+std::string attribute_value_text(const Container::ViewBox& value);
+std::string attribute_value_text(Text::Anchor value);
+std::string attribute_value_text(const Transform& value);
+
+template<typename T>
+std::string attribute_value_text(const T&) = delete;
+
+Outcome set_text(Transaction& document, Id node, const std::string& value,
+                 std::string_view attribute);
 
 }  // namespace svg_editor::editor_set

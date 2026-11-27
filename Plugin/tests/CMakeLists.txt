@@ -3,7 +3,7 @@ file(MAKE_DIRECTORY "${PLUGIN_FIXTURE_DIR}")
 file(WRITE "${PLUGIN_FIXTURE_DIR}/badload.dll" "this is not a DLL")
 
 function(add_plugin_fixture target output commands second data operations bad type_id)
-    add_library(${target} MODULE Fixture.cc)
+    add_library(${target} MODULE Fixture.cc FixtureColor.cc)
     set_target_properties(${target} PROPERTIES
         PREFIX ""
         OUTPUT_NAME "${output}"
@@ -38,7 +38,7 @@ add_plugin_fixture(PluginFixtureBadRegistration f_bad_registration 0 0 0 0 1 "fi
 add_plugin_fixture(PluginFixtureSelectorConflict h_selector_conflict 0 0 1 0 0
     "fixture.second")
 
-add_library(PluginFixtureLateCommand MODULE Fixture.cc)
+add_library(PluginFixtureLateCommand MODULE Fixture.cc FixtureColor.cc)
 set_target_properties(PluginFixtureLateCommand PROPERTIES
     PREFIX ""
     OUTPUT_NAME "i_late_command"
@@ -79,5 +79,9 @@ add_dependencies(plugin_runtime_test
     PluginFixtureBadRegistration
     PluginFixtureSelectorConflict
     PluginFixtureLateCommand
-    PluginFixtureBadAbi)
+    PluginFixtureBadAbi
+    SvgEditorBasicPlugin)
+add_custom_command(TARGET plugin_runtime_test POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:SvgEditorBasicPlugin>" "${PLUGIN_FIXTURE_DIR}")
 add_test(NAME plugin_runtime COMMAND plugin_runtime_test)

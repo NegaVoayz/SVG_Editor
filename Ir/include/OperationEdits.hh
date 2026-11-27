@@ -35,7 +35,6 @@ enum class OperationKind {
     CreateNode,
     ShowNode,
     ReadProperty,
-    WriteProperty,
     SetProperty,
     Move,
     Scale,
@@ -148,15 +147,6 @@ struct ReadProperty {
     static constexpr Level level = Level::Property;
 
     PropertyRef property;
-};
-
-struct WriteProperty {
-    static constexpr OperationKind kind = OperationKind::WriteProperty;
-    static constexpr Access access = Access::Write;
-    static constexpr Level level = Level::Property;
-
-    PropertyRef property;
-    Value value;
 };
 
 }  // namespace svg_editor::ir

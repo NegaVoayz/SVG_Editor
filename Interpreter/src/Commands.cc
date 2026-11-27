@@ -27,7 +27,8 @@ CommandResult Interpreter::command_exception(std::string message) const {
 CommandResult Interpreter::invoke_read_command(UserReadFn callback,
                                                ParsedCommandView command) {
     try {
-        ReadSession flow{*this};
+        ReadSession session{*this};
+        ir::ReadFlow flow{&session, &ReadSession::callback};
         return callback(command, flow);
     } catch (const std::exception& error) {
         return command_exception(error.what());
@@ -84,17 +85,24 @@ CommandResult Interpreter::invoke_write_command(UserWriteFn callback,
 CommandResult Interpreter::execute_write_command(UserWriteFn callback,
                                                  ParsedCommandView command) {
     planner_.begin_transaction();
-    FlowSession flow{*this, true, true};
-    CommandResult result = callback(command, flow);
-    if (flow.failed()) {
+    FlowSession session{*this, true, true};
+    ir::Flow flow{&session, &FlowSession::callback, true};
+    IntentSession intent_session{*this, session};
+    IntentFlow intents = make_intent_flow(intent_session);
+    CommandResult result = callback(command, flow, intents);
+    if (intent_session.has_failure()) {
         planner_.rollback_transaction();
-        return flow.failure();
+        return intent_session.failure();
     }
-    if (result_failed(result) || flow.writes == 0) {
+    if (session.failed()) {
+        planner_.rollback_transaction();
+        return session.failure();
+    }
+    if (result_failed(result) || session.writes == 0) {
         planner_.rollback_transaction();
         return result;
     }
-    return commit_command_result(std::move(result), flow);
+    return commit_command_result(std::move(result), session);
 }
 
 std::string Interpreter::command_summary(const CommandResult& result) const {

@@ -10,10 +10,13 @@ namespace svg_editor::match_plugin {
 namespace {
 
 using plugin_detail::child_of;
+using plugin_detail::children;
 using plugin_detail::group_kind;
 using plugin_detail::identity_of;
+using plugin_detail::projection_anchor;
 using plugin_detail::shape_of;
 using plugin_detail::shown;
+using plugin_detail::shown_child;
 
 void append_group_properties(ir::Entity& entity, const NodeView& group) {
     const ElementShape* shape = shape_of(group);
@@ -51,20 +54,29 @@ void append_body(ir::Entity& entity, const NodeView& body) {
     }
 }
 
+void append_match_children(ir::Entity& entity, std::vector<ir::EntityId>& hidden,
+                           const ChildrenView& children,
+                           interpreter::ReadIntentFlow& flow) {
+    if (const std::optional<NodeView> head =
+            shown_child(flow, children, head_id(entity.id))) {
+        hidden.push_back(head_id(entity.id));
+        append_head(entity, *head);
+    }
+    if (const std::optional<NodeView> body =
+            shown_child(flow, children, body_id(entity.id))) {
+        hidden.push_back(body_id(entity.id));
+        append_body(entity, *body);
+    }
+}
+
 }  // namespace
 
 std::expected<interpreter::ProjectedEntity, ir::Failure> project_match(
     ir::EntityRef anchor, interpreter::ReadIntentFlow& flow) {
-    if (anchor.is_root()) {
-        return std::unexpected(
-            ir::Failure{std::string{plugin_id}, "projection-anchor",
-                        "a match needs a named anchor"});
-    }
-    const std::optional<NodeView> group = shown(flow, anchor.id);
+    const std::expected<NodeView, ir::Failure> group =
+        projection_anchor(flow, anchor, plugin_id, "match");
     if (!group) {
-        return std::unexpected(
-            ir::Failure{std::string{plugin_id}, "projection-anchor",
-                        "the match anchor could not be read"});
+        return std::unexpected(group.error());
     }
     ir::Entity entity;
     entity.id = identity_of(*group);
@@ -72,17 +84,14 @@ std::expected<interpreter::ProjectedEntity, ir::Failure> project_match(
     entity.display_name = "match";
     entity.transform = group->transform;
 
+    const std::optional<ChildrenView> child_list = children(flow, entity.id);
+    if (!child_list) {
+        return std::unexpected(
+            ir::Failure{std::string{plugin_id}, "projection-children",
+                        "the match children could not be read"});
+    }
     std::vector<ir::EntityId> hidden;
-    if (const std::optional<NodeView> head = shown(flow, head_id(entity.id));
-        head && child_of(*head, entity.id)) {
-        hidden.push_back(head_id(entity.id));
-        append_head(entity, *head);
-    }
-    if (const std::optional<NodeView> body = shown(flow, body_id(entity.id));
-        body && child_of(*body, entity.id)) {
-        hidden.push_back(body_id(entity.id));
-        append_body(entity, *body);
-    }
+    append_match_children(entity, hidden, *child_list, flow);
     append_group_properties(entity, *group);
     return interpreter::ProjectedEntity{std::move(entity), std::move(hidden)};
 }

@@ -406,8 +406,10 @@ do is decide what an instruction means.
 The CLI links `SvgEditor::Plugin`, which loads DLLs from the executable-adjacent `plugins`
 directory. Read command callbacks receive `ir::ReadFlow`, write callbacks receive
 `ir::Flow`, projectors receive `ReadIntentFlow`, and type handlers receive `IntentFlow`.
-No plugin receives a backend handle, mutable frontend model, or nested transaction. The
-plugin API is header-only so a plugin does not need host imports.
+Those intent facades are ordinary structs backed by function-pointer tuples; they have
+no virtual functions or vtable. No plugin receives a backend handle, mutable frontend
+model, or nested transaction. The plugin API is header-only so a plugin does not need
+host imports.
 
 Only `Model/` may *use* MVCCHive: its transactions, commit ids and virtual ids are
 Model's business, and an edit or a read from any other module goes through Model's

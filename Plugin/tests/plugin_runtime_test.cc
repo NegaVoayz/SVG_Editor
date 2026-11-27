@@ -16,7 +16,6 @@
 #ifndef SVG_EDITOR_PLUGIN_TEST_DIR
 #error "SVG_EDITOR_PLUGIN_TEST_DIR is required"
 #endif
-
 namespace {
 
 int failures = 0;
@@ -72,7 +71,7 @@ void check_loaded_registry() {
     CHECK(!runtime.has_command("tree"));
     CHECK(has_warning(runtime.warnings(), "badload.dll"));
     CHECK(has_warning(runtime.warnings(),
-                      "ABI version 5 does not match host version 13"));
+                      "ABI version 5 does not match host version 14"));
     CHECK(has_warning(runtime.warnings(),
                       "cannot replace command 'tree'"));
     CHECK(has_warning(runtime.warnings(),
@@ -132,9 +131,8 @@ void check_say_command(
               svg_editor::ir::CreateNode{"paint", "svg:rect"})
               .ok());
     CHECK(interpreter.dispatch(
-              svg_editor::ir::WriteProperty{
-                  {"paint", "fill"},
-                  Paint{Color{Color::Named{Color::NamedColorId::Green}}}})
+              svg_editor::ir::SetProperty{
+                  svg_editor::ir::EntityRef::named("paint"), "fill", "green"})
               .ok());
     const std::size_t before_say = document.position();
     const auto said = invoke(runtime, {"say", "paint"});

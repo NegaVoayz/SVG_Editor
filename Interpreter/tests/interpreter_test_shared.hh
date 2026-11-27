@@ -106,14 +106,13 @@ inline std::expected<ProjectedEntity, ir::Failure> project_wrong_hidden(
     return ProjectedEntity{std::move(entity), {"missing-child"}};
 }
 
-inline bool create_marked(Interpreter& interpreter, std::string_view id,
+inline bool create_marked(Planner& planner, std::string_view id,
                           std::string_view data_kind) {
-    return interpreter.dispatch(ir::CreateNode{std::string{id}, "svg:g"}).ok() &&
-           interpreter
-               .dispatch(ir::WriteProperty{
-                   {std::string{id}, "data-kind"},
-                   std::string{data_kind}})
-               .ok();
+    const std::optional<DataKind> kind = DataKind::parse(std::string{data_kind});
+    if (!kind) return false;
+    return planner.dispatch(CreateGroup{std::string{id}}).ok() &&
+           planner.dispatch(SetModelKind{NodeRef{SvgIdRef{std::string{id}}},
+                                         *kind}).ok();
 }
 
 inline CommandResult show_left_twice(ParsedCommandView, ir::ReadFlow& flow) {
@@ -131,14 +130,54 @@ inline ir::Result handle(ir::OperationKind, const ir::Operation&,
     return Result{ir::ResultKind::Change, std::move(report)};
 }
 
-class FakeDirectoryReader final : public DirectoryReader {
+inline std::optional<NodeRef> class_node(const ir::Operation& operation,
+                                         const TargetContext& target) {
+    const auto* property = std::get_if<ir::SetProperty>(&operation);
+    if (property == nullptr || !target.entity) return std::nullopt;
+    return NodeRef{SvgIdRef{target.entity->id}};
+}
+
+inline ir::Result set_class(ir::OperationKind, const ir::Operation& operation,
+                            const TargetContext& target, IntentFlow& intents) {
+    const auto* property = std::get_if<ir::SetProperty>(&operation);
+    const std::optional<NodeRef> node = class_node(operation, target);
+    if (!node) {
+        return ir::Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{"test.left", "unsupported-operation",
+                        "expected a class property on a known entity"}};
+    }
+    const Outcome outcome = intents.execute(Set<edit_field::Class>{
+        *node, property->value});
+    if (!outcome.ok()) {
+        return ir::Result{
+            ir::ResultKind::Unknown,
+            ir::Failure{"test.left", "intent-refused",
+                        "the backend refused the class field"}};
+    }
+    ir::Report report;
+    report.kind = ir::ResultKind::Change;
+    report.operation = "set-class";
+    report.summary = "class changed";
+    return Result{ir::ResultKind::Change, std::move(report)};
+}
+
+class FakeDirectoryReader final {
 public:
     explicit FakeDirectoryReader(
         std::expected<DirectoryView, std::string> value)
         : value_(std::move(value)) {}
 
-    std::expected<DirectoryView, std::string> read_current() override {
+    std::expected<DirectoryView, std::string> read_current() {
         return value_;
+    }
+
+    static std::expected<DirectoryView, std::string> callback(void* context) {
+        return static_cast<FakeDirectoryReader*>(context)->read_current();
+    }
+
+    operator DirectoryReader() {
+        return DirectoryReader{this, &callback};
     }
 
 private:

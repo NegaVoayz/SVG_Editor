@@ -42,7 +42,8 @@ std::generator<std::string> brief_box_anchor(const ir::Entity& entity,
 std::expected<interpreter::ProjectedEntity, ir::Failure> project_box(
     ir::EntityRef anchor, interpreter::ReadIntentFlow& flow);
 interpreter::CommandResult create_box(interpreter::ParsedCommandView command,
-                                      ir::Flow& flow);
+                                      ir::Flow& flow,
+                                      interpreter::IntentFlow& intents);
 ir::Result operate(ir::OperationKind kind, const ir::Operation& operation,
                    const interpreter::TargetContext& target,
                    interpreter::IntentFlow& intents);

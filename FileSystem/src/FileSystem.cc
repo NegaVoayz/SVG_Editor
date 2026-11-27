@@ -7,7 +7,6 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
-#include <memory>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -84,55 +83,75 @@ std::size_t directory_rank(DirectoryEntryKind kind) {
     return index < ranks.size() ? ranks[index] : ranks.back();
 }
 
-class NativeDirectoryReader final : public DirectoryReader {
-public:
-    std::expected<DirectoryView, std::string> read_current() override {
-        std::error_code error;
-        std::filesystem::path current = std::filesystem::current_path(error);
-        if (error) return std::unexpected(std::string{"."});
-        current = std::filesystem::absolute(current, error);
-        if (error) return std::unexpected(std::string{"."});
+std::expected<std::filesystem::path, std::string> current_directory() {
+    std::error_code error;
+    std::filesystem::path current = std::filesystem::current_path(error);
+    if (error) return std::unexpected(std::string{"."});
+    current = std::filesystem::absolute(current, error);
+    if (error) return std::unexpected(std::string{"."});
+    return current;
+}
 
-        const std::string path = utf8_path(current);
-        DirectoryView view{path, {}};
-        std::filesystem::directory_iterator iterator{current, error};
+DirectoryEntryView directory_entry_view(
+    const std::filesystem::directory_entry& entry) {
+    std::error_code status_error;
+    const std::filesystem::file_status status = entry.status(status_error);
+    const DirectoryEntryKind kind =
+        status_error ? DirectoryEntryKind::Other
+                     : classify_directory_status(status);
+    return DirectoryEntryView{utf8_path(entry.path().filename()), kind};
+}
+
+std::expected<std::filesystem::directory_iterator, std::string> open_directory(
+    const std::string& path, const std::filesystem::path& current) {
+    std::error_code error;
+    std::filesystem::directory_iterator iterator{current, error};
+    if (error) return std::unexpected(path);
+    return iterator;
+}
+
+std::expected<std::vector<DirectoryEntryView>, std::string> collect_entries(
+    const std::string& path, std::filesystem::directory_iterator iterator) {
+    std::error_code error;
+    std::vector<DirectoryEntryView> entries;
+    const std::filesystem::directory_iterator end;
+    while (iterator != end) {
+        entries.push_back(directory_entry_view(*iterator));
+        iterator.increment(error);
         if (error) return std::unexpected(path);
-
-        const std::filesystem::directory_iterator end;
-        while (iterator != end) {
-            const std::filesystem::directory_entry& entry = *iterator;
-            std::error_code status_error;
-            const std::filesystem::file_status status = entry.status(status_error);
-
-            const DirectoryEntryKind kind =
-                status_error ? DirectoryEntryKind::Other
-                             : classify_directory_status(status);
-            view.entries.push_back(
-                DirectoryEntryView{utf8_path(entry.path().filename()), kind});
-
-            iterator.increment(error);
-            if (error) return std::unexpected(path);
-        }
-        return view;
     }
-};
+    return entries;
+}
 
-std::unique_ptr<DirectoryReader> make_native_directory_reader() {
-    return std::make_unique<NativeDirectoryReader>();
+std::expected<std::vector<DirectoryEntryView>, std::string> directory_entries(
+    const std::string& path, const std::filesystem::path& current) {
+    const std::expected<std::filesystem::directory_iterator, std::string>
+        iterator = open_directory(path, current);
+    if (!iterator) return std::unexpected(iterator.error());
+    return collect_entries(path, *iterator);
+}
+
+std::expected<DirectoryView, std::string> read_native_directory(void*) {
+    const std::expected<std::filesystem::path, std::string> current =
+        current_directory();
+    if (!current) return std::unexpected(current.error());
+
+    const std::string path = utf8_path(*current);
+    std::expected<std::vector<DirectoryEntryView>, std::string> entries =
+        directory_entries(path, *current);
+    if (!entries) return std::unexpected(std::move(entries.error()));
+    return DirectoryView{path, std::move(*entries)};
 }
 
 }  // namespace
 
 FileSystem::FileSystem(Document& document)
-    : document_(document),
-      owned_directory_(make_native_directory_reader()),
-      directory_(*owned_directory_) {}
+    : document_(document), directory_{nullptr, &read_native_directory} {}
 
-FileSystem::FileSystem(Document& document, DirectoryReader& directory)
-    : document_(document), directory_(directory) {}
+FileSystem::FileSystem(Document& document, DirectoryReader directory)
+    : document_(document), directory_(std::move(directory)) {}
 
-template<>
-Outcome FileSystem::handle<Init>(const Init& intent) {
+Outcome FileSystem::handle(const Init& intent) {
     const std::optional<LengthPercentage> width = present_length_percentage(intent.width);
     const std::optional<LengthPercentage> height = present_length_percentage(intent.height);
     if (width && !is_finite(*width)) {
@@ -155,8 +174,7 @@ Outcome FileSystem::handle<Init>(const Init& intent) {
     return happened(Kind::Context, event::Initialized{canvas->width, canvas->height});
 }
 
-template<>
-Outcome FileSystem::handle<Read>(const Read& intent) {
+Outcome FileSystem::handle(const Read& intent) {
     const FileResult file = file_system_detail::read(intent.path);
     if (std::holds_alternative<FileReadError>(file)) {
         const FileReadError& error = std::get<FileReadError>(file);
@@ -183,8 +201,7 @@ Outcome FileSystem::handle<Read>(const Read& intent) {
                     std::move(opened));
 }
 
-template<>
-Outcome FileSystem::handle<Save>(const Save& intent) {
+Outcome FileSystem::handle(const Save& intent) {
     if (!document_.has_document()) return no_document(Kind::Context);
 
     const std::string target = intent.path ? *intent.path : source_path_;
@@ -203,8 +220,7 @@ Outcome FileSystem::handle<Save>(const Save& intent) {
     return happened(Kind::Context, event::Saved{target, document_.element_count()});
 }
 
-template<>
-Outcome FileSystem::handle<ListDirectory>(const ListDirectory&) {
+Outcome FileSystem::handle(const ListDirectory&) {
     std::expected<DirectoryView, std::string> listing = directory_.read_current();
     if (!listing) {
         return refused(Kind::View, fault::CannotReadDirectory{std::move(listing.error())});
@@ -221,9 +237,9 @@ Outcome FileSystem::handle<ListDirectory>(const ListDirectory&) {
     return viewed(Kind::View, View{std::move(*listing)});
 }
 
-Outcome FileSystem::translate(const FileIntent& intent) {
+Outcome FileSystem::translate_call(const FileCall& call) {
     try {
-        return std::visit([this](const auto& value) { return handle(value); }, intent);
+        return call.apply(*this, call.intent);
     } catch (const std::exception& error) {
         if (const char* debug = std::getenv("SVG_EDITOR_DEBUG"); debug != nullptr && *debug != '\0') {
             std::cerr << "internal file failure: " << error.what() << '\n';

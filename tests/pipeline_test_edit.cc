@@ -34,10 +34,10 @@ void test_refused_edits(Pipeline& pipeline) {
     CHECK(refused_with<fault::NotContainer>(not_a_container));
     CHECK(child_ids(pipeline.document, pipeline.document.root()).size() == 2);
 
-    const Outcome missing_container = pipeline.planner.dispatch(Create{CreateGroup{"in_missing", SvgIdRef{"node9"}}});
+    const Outcome missing_container = pipeline.planner.dispatch(CreateGroup{"in_missing", SvgIdRef{"node9"}});
     CHECK(!missing_container.ok());
     CHECK(refused_with<fault::MissingContainer>(missing_container));
-    const Outcome shape_as_container = pipeline.planner.dispatch(Create{CreateGroup{"in_shape", SvgIdRef{"box"}}});
+    const Outcome shape_as_container = pipeline.planner.dispatch(CreateGroup{"in_shape", SvgIdRef{"box"}});
     CHECK(!shape_as_container.ok());
     CHECK(refused_with<fault::NotContainer>(shape_as_container));
 
@@ -63,10 +63,10 @@ void test_refused_edits(Pipeline& pipeline) {
 
 void test_duplicate_ids(Pipeline& pipeline) {
     // an id that is taken is refused, and one that is free is accepted
-    const Outcome taken = pipeline.planner.dispatch(Create{CreateGroup{"box"}});
+    const Outcome taken = pipeline.planner.dispatch(CreateGroup{"box"});
     CHECK(!taken.ok());
     CHECK(refused_with<fault::DuplicateId>(taken));
-    CHECK(pipeline.planner.dispatch(Create{CreateGroup{"other"}}).ok());
+    CHECK(pipeline.planner.dispatch(CreateGroup{"other"}).ok());
 
     // The undo above left box at the root. Put it back under the group so the container
     // modes have a descendant to reach.
@@ -156,35 +156,36 @@ void test_transform_chain(Pipeline& pipeline) {
     CHECK(pipeline.planner.dispatch(Undo{}).ok());
 }
 
+void check_box_shift(Pipeline& pipeline) {
+    const Outcome child = pipeline.planner.dispatch(Show{SvgIdRef{"box"}});
+    if (!std::holds_alternative<NodeView>(child.view())) return;
+    const NodeView& view = std::get<NodeView>(child.view());
+    const std::optional<Shape::Rect> geometry = rect_of(view.shape);
+    CHECK(geometry.has_value());
+    if (geometry) {
+        CHECK(to_text(geometry->x) == "0");
+        CHECK(to_text(geometry->y) == "0");
+    }
+    CHECK(transform_text(view.transform) == "translate(1 0) scale(2 2)");
+}
+
 void test_through_scale(Pipeline& pipeline) {
     // A cascade must not write a parent-space delta into the params of a node that has
     // its own transform. The operation becomes a step in front of that transform, so a
     // 2x child still moves by exactly 1 parent unit.
-    CHECK(pipeline.planner.dispatch(Set{SetTransform{SvgIdRef{"box"}, scaled(2.0F, 2.0F)}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Transform>{SvgIdRef{"box"}, scaled(2.0F, 2.0F)}).ok());
     const Outcome through_scale = pipeline.planner.dispatch(Move{SvgIdRef{"layer"}, units(1), units(0)});
     CHECK(through_scale.ok());
     if (happened_with<event::Moved>(through_scale)) {
         CHECK(std::get<event::Moved>(through_scale.event()).nodes == 1);
     }
-    {
-        const Outcome child = pipeline.planner.dispatch(Show{SvgIdRef{"box"}});
-        if (std::holds_alternative<NodeView>(child.view())) {
-            const NodeView& view = std::get<NodeView>(child.view());
-            const std::optional<Shape::Rect> geometry = rect_of(view.shape);
-            CHECK(geometry.has_value());
-            if (geometry) {
-                CHECK(to_text(geometry->x) == "0");
-                CHECK(to_text(geometry->y) == "0");
-            }
-            CHECK(transform_text(view.transform) == "translate(1 0) scale(2 2)");
-        }
-    }
+    check_box_shift(pipeline);
     CHECK(pipeline.planner.dispatch(Undo{}).ok());
     CHECK(pipeline.planner.dispatch(Undo{}).ok());
 }
 
 void test_scale_through_scale(Pipeline& pipeline) {
-    CHECK(pipeline.planner.dispatch(Set{SetTransform{SvgIdRef{"box"}, scaled(2.0F, 2.0F)}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Transform>{SvgIdRef{"box"}, scaled(2.0F, 2.0F)}).ok());
     const Outcome scale_through_scale = pipeline.planner.dispatch(ScaleBy{SvgIdRef{"layer"}, 3.0F});
     CHECK(scale_through_scale.ok());
     {
@@ -204,31 +205,38 @@ void test_scale_through_scale(Pipeline& pipeline) {
     CHECK(pipeline.planner.dispatch(Undo{}).ok());
 }
 
+void check_nested_geometry(Pipeline& pipeline) {
+    const Outcome deep = pipeline.planner.dispatch(Show{SvgIdRef{"deep"}});
+    if (!std::holds_alternative<NodeView>(deep.view())) return;
+    const std::optional<Shape::Rect> geometry =
+        rect_of(std::get<NodeView>(deep.view()).shape);
+    CHECK(geometry.has_value());
+    if (geometry) {
+        CHECK(to_text(geometry->x) == "0");
+        CHECK(to_text(geometry->w) == "4");
+    }
+}
+
+void check_nested_container(Pipeline& pipeline) {
+    const Outcome inner = pipeline.planner.dispatch(Show{SvgIdRef{"inner"}});
+    if (std::holds_alternative<NodeView>(inner.view())) {
+        CHECK(transform_text(std::get<NodeView>(inner.view()).transform) ==
+              "translate(1 0) scale(2 2)");
+    }
+}
+
 void test_nested_transform(Pipeline& pipeline) {
     // A transformed nested container is the same boundary: the operation goes on the
     // container and the walk stops, rather than reaching its children twice.
-    CHECK(pipeline.planner.dispatch(Create{CreateGroup{"outer"}}).ok());
-    CHECK(pipeline.planner.dispatch(Create{CreateGroup{"inner", SvgIdRef{"outer"}}}).ok());
-    CHECK(pipeline.planner.dispatch(Create{CreateRect{"deep", units(0), units(0), units(4), units(4), std::nullopt,
-                                            SvgIdRef{"inner"}}})
+    CHECK(pipeline.planner.dispatch(CreateGroup{"outer"}).ok());
+    CHECK(pipeline.planner.dispatch(CreateGroup{"inner", SvgIdRef{"outer"}}).ok());
+    CHECK(pipeline.planner.dispatch(CreateRect{"deep", units(0), units(0), units(4), units(4), std::nullopt,
+                                            SvgIdRef{"inner"}})
               .ok());
-    CHECK(pipeline.planner.dispatch(Set{SetTransform{SvgIdRef{"inner"}, scaled(2.0F, 2.0F)}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::Transform>{SvgIdRef{"inner"}, scaled(2.0F, 2.0F)}).ok());
     CHECK(pipeline.planner.dispatch(Move{SvgIdRef{"outer"}, units(1), units(0)}).ok());
-    {
-        const Outcome deep = pipeline.planner.dispatch(Show{SvgIdRef{"deep"}});
-        if (std::holds_alternative<NodeView>(deep.view())) {
-            const std::optional<Shape::Rect> geometry = rect_of(std::get<NodeView>(deep.view()).shape);
-            CHECK(geometry.has_value());
-            if (geometry) {
-                CHECK(to_text(geometry->x) == "0");
-                CHECK(to_text(geometry->w) == "4");
-            }
-        }
-        const Outcome inner = pipeline.planner.dispatch(Show{SvgIdRef{"inner"}});
-        if (std::holds_alternative<NodeView>(inner.view())) {
-            CHECK(transform_text(std::get<NodeView>(inner.view()).transform) == "translate(1 0) scale(2 2)");
-        }
-    }
+    check_nested_geometry(pipeline);
+    check_nested_container(pipeline);
     for (int edit = 0; edit < 5; ++edit) CHECK(pipeline.planner.dispatch(Undo{}).ok());
 }
 

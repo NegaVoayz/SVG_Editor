@@ -120,8 +120,9 @@ void check_projected_types() {
 
     CHECK(interpreter.dispatch(
               svg_editor::ir::CreateNode{"plain-box", "svg:g"}).ok());
-    CHECK(interpreter.dispatch(svg_editor::ir::WriteProperty{
-              {"plain-box", "data-kind"}, std::string{"box"}}).ok());
+    CHECK(planner.dispatch(SetModelKind{
+              NodeRef{SvgIdRef{"plain-box"}},
+              *DataKind::parse("box")}).ok());
     const std::optional<svg_editor::ir::Entity> plain =
         interpreter.entity("plain-box");
     CHECK(plain.has_value());

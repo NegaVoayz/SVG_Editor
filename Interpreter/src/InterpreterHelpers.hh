@@ -11,7 +11,6 @@
 #include "Intent.hh"
 #include "Ir.hh"
 #include "Operation.hh"
-#include "OperationTranslation.hh"
 #include "Planner.hh"
 #include "Presentation.hh"
 
@@ -34,10 +33,6 @@ inline std::string text_of(const Planner& planner, Id node) {
         }
     }
     return text;
-}
-
-inline std::vector<NodeRef> all_refs(const Intent& intent) {
-    return detail::all_refs(intent);
 }
 
 inline void add_length(std::vector<ir::Property>& properties, std::string name,
@@ -113,9 +108,6 @@ struct TargetReference {
         return value.node;
     }
     std::optional<ir::EntityRef> operator()(const ir::ReadProperty&) const {
-        return std::nullopt;
-    }
-    std::optional<ir::EntityRef> operator()(const ir::WriteProperty&) const {
         return std::nullopt;
     }
     std::optional<ir::EntityRef> operator()(const ir::Undo&) const {

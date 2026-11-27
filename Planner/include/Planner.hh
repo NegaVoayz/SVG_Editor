@@ -27,8 +27,37 @@ class Planner {
 public:
     Planner(Document& document, Editor& editor, FileSystem& filesystem);
 
-    Outcome dispatch(const Intent& intent);
-    Outcome dispatch_staged(const Intent& intent);
+    template<svg_editor::intent::ChangeIntent Intent>
+    Outcome dispatch(const Intent& intent) {
+        return change(intent);
+    }
+    template<svg_editor::intent::FileIntent Intent>
+    Outcome dispatch(const Intent& intent) {
+        return context(intent);
+    }
+    template<svg_editor::intent::ReadIntent Intent>
+    Outcome dispatch(const Intent& intent) {
+        return handle(intent);
+    }
+
+    template<svg_editor::intent::TreeIntent Intent>
+    Outcome dispatch_staged(const Intent& intent) {
+        return editor_.stage(intent);
+    }
+    template<svg_editor::intent::ChangeIntent Intent>
+        requires (!svg_editor::intent::TreeIntent<Intent>)
+    Outcome dispatch_staged(const Intent& intent) {
+        return editor_.stage(intent);
+    }
+    template<svg_editor::intent::ReadIntent Intent>
+    Outcome dispatch_staged(const Intent& intent) {
+        return handle(intent);
+    }
+    template<svg_editor::intent::FileIntent Intent>
+    Outcome dispatch_staged(const Intent&) {
+        return refused(Kind::Context, fault::PluginError{
+            "", "file operations cannot run inside a tree transaction"});
+    }
 
     void begin_transaction() { editor_.begin_transaction(); }
     void commit_transaction(event::EditEvent event, std::size_t steps) {
@@ -69,15 +98,20 @@ private:
         return refused(Kind::Unknown, fault::InternalError{});
     }
 
+    Outcome handle(const ShowChildren& intent);
+    Outcome handle(const Show& intent);
+    Outcome handle(const HasChanged& intent);
+    Outcome handle(const ShowHistory& intent);
+
     template<typename T>
     Outcome change(const T& intent) {
         if (!document_.has_document()) return no_document(Kind::Change);
-        return editor_.translate(ChangeIntent{intent});
+        return editor_.translate(intent);
     }
 
     template<typename T>
     Outcome context(const T& intent) {
-        const Outcome outcome = filesystem_.translate(FileIntent{intent});
+        const Outcome outcome = filesystem_.translate(intent);
         // Directory queries are file-level reads, not context changes. Only the
         // context outcomes can have moved the document's history baseline.
         if (outcome.ok() && outcome.kind != Kind::View) {

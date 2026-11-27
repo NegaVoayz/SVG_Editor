@@ -13,8 +13,8 @@ void check_hidden_entities(BoxFixture& fixture) {
                     ir::ReadProperty{ir::PropertyRef{"status-rect", "x"}})
                .ok());
     CHECK(!dispatch(fixture.interpreter,
-                    ir::WriteProperty{ir::PropertyRef{"status-rect", "x"},
-                                      user_length(1.0F)})
+                    ir::SetProperty{ir::EntityRef::named("status-rect"), "x",
+                                    "1"})
                .ok());
 }
 

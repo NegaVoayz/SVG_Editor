@@ -16,11 +16,11 @@
 #include <vector>
 
 #include "Intent.hh"
+#include "IntentServices.hh"
 #include "Ir.hh"
 #include "IrValidation.hh"
 #include "Operation.hh"
 #include "Outcome.hh"
-#include "SetRegistration.hh"
 
 namespace svg_editor::interpreter {
 
@@ -44,23 +44,11 @@ struct CommandOutput {
 
 using CommandResult = std::variant<ir::Result, CommandOutput>;
 
-class ReadIntentFlow {
-public:
-    virtual ~ReadIntentFlow() = default;
-    virtual Outcome execute(const ReadIntent& intent) = 0;
-};
-
-class IntentFlow : public ReadIntentFlow {
-public:
-    using ReadIntentFlow::execute;
-    virtual Outcome execute(const TreeIntent& intent) = 0;
-    [[nodiscard]] virtual std::optional<ir::Result> last_result() const = 0;
-};
-
 using UserReadFn = CommandResult (*)(ParsedCommandView command,
                                      ir::ReadFlow& flow);
 using UserWriteFn = CommandResult (*)(ParsedCommandView command,
-                                      ir::Flow& flow);
+                                      ir::Flow& flow,
+                                      IntentFlow& intents);
 using UserOneShotFn =
     std::expected<ir::Operation, ir::Failure> (*)(ParsedCommandView command);
 using UserCommandHandler =
@@ -105,11 +93,15 @@ struct ProjectionSelectorHash {
     }
 };
 
+using CreateFunction = Outcome (*)(const ir::CreateNode&, NodeRef,
+                                   IntentFlow&);
+
 struct DataRegistration {
     std::string plugin_id;
     ir::TypeDescriptor descriptor;
     std::optional<DataKind> data_kind;
     ProjectFunction project = nullptr;
+    CreateFunction create = nullptr;
 };
 
 struct OperationRegistration {

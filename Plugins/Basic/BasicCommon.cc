@@ -25,13 +25,6 @@ std::optional<ir::Result> execute(ir::Flow& flow, ir::Operation operation) {
     return std::nullopt;
 }
 
-std::optional<ir::Result> write(ir::Flow& flow, std::string node,
-                                std::string name, ir::Value value) {
-    return execute(flow, ir::WriteProperty{
-                             ir::PropertyRef{std::move(node), std::move(name)},
-                             std::move(value)});
-}
-
 std::optional<ir::Result> execute_sequence(
     ir::Flow& flow, const std::vector<ir::Operation>& operations) {
     for (const ir::Operation& operation : operations) {

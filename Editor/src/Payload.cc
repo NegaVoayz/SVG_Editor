@@ -121,7 +121,7 @@ void stage_cascade(Transaction& edit, CascadePlan& plan) {
 
 }  // namespace
 
-template<> Outcome Editor::handle<Move>(const Move& intent) {
+Outcome Editor::handle(const Move& intent) {
     Transaction& edit = transaction();
     const std::expected<Id, Refusal> node = resolve(intent.node);
     if (!node) return refused(Kind::Change, node.error());
@@ -191,7 +191,7 @@ template<> Outcome Editor::handle<Move>(const Move& intent) {
                                  plan.params.size() + plan.transformed.size()});
 }
 
-template<> Outcome Editor::handle<ScaleBy>(const ScaleBy& intent) {
+Outcome Editor::handle(const ScaleBy& intent) {
     Transaction& edit = transaction();
     const std::expected<Id, Refusal> node = resolve(intent.node);
     if (!node) return refused(Kind::Change, node.error());
@@ -251,7 +251,7 @@ template<> Outcome Editor::handle<ScaleBy>(const ScaleBy& intent) {
                                   plan.params.size() + plan.transformed.size()});
 }
 
-template<> Outcome Editor::handle<SetCanvas>(const SetCanvas& intent) {
+Outcome Editor::handle(const SetCanvas& intent) {
     Transaction& edit = transaction();
     const std::optional<LengthPercentage> width = present_length_percentage(intent.width);
     const std::optional<LengthPercentage> height = present_length_percentage(intent.height);

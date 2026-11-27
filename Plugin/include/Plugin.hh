@@ -19,7 +19,7 @@
 // host calls into a layout it does not understand.
 namespace svg_editor::plugin {
 
-inline constexpr std::uint32_t abi_version = 13;
+inline constexpr std::uint32_t abi_version = 14;
 inline constexpr std::string_view abi_version_symbol =
     "svg_editor_plugin_abi_version";
 inline constexpr std::string_view register_symbol =

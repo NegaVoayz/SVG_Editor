@@ -9,8 +9,8 @@ void test_create_shapes(Pipeline& pipeline) {
 
     // A create says where the element goes, so a tree is built where it belongs
     // rather than moved there afterwards.
-    const Outcome round = pipeline.planner.dispatch(Create{CreateCircle{"c1", units(10), units(10), units(5),
-                                                               Color{Color::RGB{0, 0, 255}}, SvgIdRef{"layer"}}});
+    const Outcome round = pipeline.planner.dispatch(CreateCircle{"c1", units(10), units(10), units(5),
+                                                               Color{Color::RGB{0, 0, 255}}, SvgIdRef{"layer"}});
     CHECK(round.ok());
     const std::optional<Id> dot = pipeline.document.find("c1");
     CHECK(dot.has_value());
@@ -18,7 +18,7 @@ void test_create_shapes(Pipeline& pipeline) {
 
     // a text element and the character data inside it are two nodes, and one
     // instruction is still one transaction
-    CHECK(pipeline.planner.dispatch(Create{CreateText{"title", units(20), units(40), "hello world"}}).ok());
+    CHECK(pipeline.planner.dispatch(CreateText{"title", units(20), units(40), "hello world"}).ok());
 }
 
 void test_created_text_content(Pipeline& pipeline) {
@@ -42,8 +42,8 @@ void test_created_text_content(Pipeline& pipeline) {
 
 void test_line_and_ellipse(Pipeline& pipeline) {
     // a line has no inside to fill, so the one colour it is given is a stroke
-    CHECK(pipeline.planner.dispatch(Create{CreateLine{"edge", units(0), units(0), units(10), units(10),
-                                             Color{Color::RGB{255, 0, 0}}}})
+    CHECK(pipeline.planner.dispatch(CreateLine{"edge", units(0), units(0), units(10), units(10),
+                                             Color{Color::RGB{255, 0, 0}}})
               .ok());
     if (const std::optional<Id> edge = pipeline.document.find("edge")) {
         const std::optional<Node> payload = pipeline.document.node(*edge);
@@ -56,7 +56,7 @@ void test_line_and_ellipse(Pipeline& pipeline) {
     }
 
     // an ellipse is its own kind, and its radii are its own values
-    CHECK(pipeline.planner.dispatch(Create{CreateEllipse{"oval", units(0), units(0), units(30), units(10), std::nullopt}}).ok());
+    CHECK(pipeline.planner.dispatch(CreateEllipse{"oval", units(0), units(0), units(30), units(10), std::nullopt}).ok());
     CHECK(pipeline.document.find("oval").has_value());
 }
 
@@ -161,25 +161,27 @@ void test_group_transform_scale(Pipeline& pipeline) {
     CHECK(pipeline.planner.dispatch(Undo{}).ok());
 }
 
+void check_grown_circle(const std::optional<ElementShape>& grown_dot) {
+    CHECK(grown_dot.has_value());
+    if (!grown_dot) return;
+    const Shape& shape = std::get<Shape>(grown_dot->data);
+    CHECK(std::holds_alternative<Shape::Circle>(shape.specific));
+    if (!std::holds_alternative<Shape::Circle>(shape.specific)) return;
+    const Shape::Circle& geometry = std::get<Shape::Circle>(shape.specific);
+    CHECK(to_text(geometry.r) == "15");
+    CHECK(to_text(geometry.cx) == "30");
+}
+
 void test_shape_scale(Pipeline& pipeline) {
     // A scale of a shape is its own values, and the whole instruction is one undo
     const std::optional<Id> dot = pipeline.document.find("c1");
     CHECK(dot.has_value());
     if (!dot) return;
-    CHECK(pipeline.planner.dispatch(Set{SetStrokeWidth{SvgIdRef{"c1"}, units(2)}}).ok());
+    CHECK(pipeline.planner.dispatch(Set<svg_editor::edit_field::StrokeWidth>{SvgIdRef{"c1"}, units(2)}).ok());
     CHECK(pipeline.planner.dispatch(ScaleBy{SvgIdRef{"c1"}, 3.0F, EditTarget::Params, EditScope::Restrict}).ok());
     const Outcome after_growth = show_tree(pipeline.planner, RootRef{});
     const std::optional<ElementShape> grown_dot = node_in(after_growth, "c1");
-    CHECK(grown_dot.has_value());
-    if (grown_dot) {
-        const Shape& shape = std::get<Shape>(grown_dot->data);
-        CHECK(std::holds_alternative<Shape::Circle>(shape.specific));
-        if (std::holds_alternative<Shape::Circle>(shape.specific)) {
-            const Shape::Circle& geometry = std::get<Shape::Circle>(shape.specific);
-            CHECK(to_text(geometry.r) == "15");
-            CHECK(to_text(geometry.cx) == "30");
-        }
-    }
+    check_grown_circle(grown_dot);
 }
 
 void test_shape_stroke_scale(Pipeline& pipeline) {

@@ -126,7 +126,8 @@ bool Interpreter::has_projection_selector(
 }
 
 ir::TreeView Interpreter::tree() {
-    ReadSession flow{*this};
+    ReadSession session{*this};
+    ir::ReadFlow flow{&session, &ReadSession::callback};
     const ir::Result result = ir::read_tree(flow);
     if (!result.ok()) return {};
     const auto* view = std::get_if<ir::View>(&result.result);

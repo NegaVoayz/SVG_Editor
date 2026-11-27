@@ -16,10 +16,33 @@ using namespace svg_editor::interpreter;
 constexpr std::string_view plugin_id = "svg-editor.modified-star";
 
 bool changed(ReadIntentFlow& flow, NodeRef node) {
-    const Outcome outcome = flow.execute(ReadIntent{HasChanged{node}});
+    const Outcome outcome = flow.execute(HasChanged{node});
     if (!outcome.ok()) return false;
     const auto* view = std::get_if<ChangeView>(&outcome.view());
     return view != nullptr && view->changed;
+}
+
+std::optional<ChildrenView> children_of(ReadIntentFlow& flow,
+                                       std::string_view id) {
+    const Outcome children = flow.execute(ShowChildren{NodeRef{SvgIdRef{
+        std::string{id}}}});
+    if (!children.ok()) return std::nullopt;
+    const auto* view = std::get_if<ChildrenView>(&children.view());
+    if (view == nullptr) return std::nullopt;
+    return *view;
+}
+
+bool any_child_changed(ReadIntentFlow& flow, const ChildrenView& view) {
+    for (const ChildView& child : view.children) {
+        if (changed(flow, NodeRef{HandleRef{child.node}})) return true;
+    }
+    return false;
+}
+
+bool descendant_changed(ReadIntentFlow& flow, std::string_view id) {
+    const std::optional<ChildrenView> children = children_of(flow, id);
+    if (!children) return false;
+    return any_child_changed(flow, *children);
 }
 
 std::generator<std::string> modified_star(const ir::Entity& entity,
@@ -29,16 +52,8 @@ std::generator<std::string> modified_star(const ir::Entity& entity,
         co_return;
     }
 
-    const Outcome children = flow.execute(
-        ReadIntent{ShowChildren{NodeRef{SvgIdRef{entity.id}}}});
-    if (!children.ok()) co_return;
-    const auto* view = std::get_if<ChildrenView>(&children.view());
-    if (view == nullptr) co_return;
-    for (const ChildView& child : view->children) {
-        if (changed(flow, NodeRef{HandleRef{child.node}})) {
-            co_yield "*";
-            co_return;
-        }
+    if (descendant_changed(flow, entity.id)) {
+        co_yield "*";
     }
 }
 
