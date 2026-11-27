@@ -40,7 +40,18 @@ void check(bool condition, const char* expression, int line) {
 
 template<typename Operation>
 Result dispatch(Interpreter& interpreter, Operation operation) {
-    return interpreter.dispatch(operation::Operation{std::move(operation)});
+    return interpreter.dispatch(ir::Operation{std::move(operation)});
+}
+
+Result create_match(plugin::PluginRuntime& plugins,
+                    std::vector<std::string> words) {
+    const interpreter::CommandResult result =
+        plugins.invoke(interpreter::ParsedCommandView{words});
+    if (std::holds_alternative<interpreter::CommandOutput>(result)) {
+        return Result{ir::ResultKind::Change,
+                      ir::Failure{"test", "output", "unexpected output"}};
+    }
+    return std::get<Result>(result);
 }
 
 const ir::Entity* row(const ir::TreeView& tree, std::string_view id) {
@@ -115,16 +126,12 @@ int main() {
     plugin::PluginRuntime plugins{interpreter, std::span<const std::string_view>{}};
     plugins.load(SVG_EDITOR_MATCH_PLUGIN_DIR);
     CHECK(interpreter.has_type("svg-editor.match"));
-    CHECK(interpreter.has_operation_phrase("create match"));
+    CHECK(plugins.has_command("create match"));
 
-    CHECK(dispatch(interpreter, operation::Init{}).ok());
+    CHECK(dispatch(interpreter, ir::Init{}).ok());
     const std::vector<std::string> create_words{"create", "match", "m", "10", "20"};
-    const auto parsed = interpreter.parse_operation(create_words);
-    CHECK(parsed.has_value() && parsed->has_value());
-    if (!parsed.has_value() || !parsed->has_value()) return 1;
-
     const std::size_t before = document.position();
-    CHECK(interpreter.dispatch(**parsed).ok());
+    CHECK(create_match(plugins, create_words).ok());
     CHECK(document.position() == before + 1);
     CHECK(document.element_count() == 3);
     CHECK(document.find("m").has_value());
@@ -172,14 +179,26 @@ int main() {
     }
 
     const ir::TreeView tree = interpreter.tree();
-    CHECK(tree.rows.size() == 2);
+    CHECK(tree.rows.size() == 4);
     const ir::Entity* match = row(tree, "m");
     CHECK(match != nullptr);
     if (match != nullptr) {
-        CHECK(match->type == "svg-editor.match");
-        CHECK(match->display_name == "match");
-        const ir::Property* head_radius = property(*match, "head-radius");
-        const ir::Property* body_length = property(*match, "body-length");
+        CHECK(match->type == "svg:g");
+        CHECK(match->display_name == "g");
+    }
+    CHECK(row(tree, "m-head") != nullptr);
+    CHECK(row(tree, "m-body") != nullptr);
+
+    const std::optional<ir::Entity> virtual_match =
+        interpreter.entity("m");
+    CHECK(virtual_match.has_value());
+    if (virtual_match) {
+        CHECK(virtual_match->type == "svg-editor.match");
+        CHECK(virtual_match->display_name == "match");
+        const ir::Property* head_radius =
+            property(*virtual_match, "head-radius");
+        const ir::Property* body_length =
+            property(*virtual_match, "body-length");
         CHECK(head_radius != nullptr);
         CHECK(body_length != nullptr);
         if (head_radius != nullptr) {
@@ -189,16 +208,14 @@ int main() {
             CHECK(length_value(std::get<LengthPercentage>(body_length->value)) == 3.0F);
         }
     }
-    CHECK(row(tree, "m-head") == nullptr);
-    CHECK(row(tree, "m-body") == nullptr);
 
-    const Result hidden = dispatch(interpreter, operation::Show{"m-head"});
+    const Result hidden = dispatch(interpreter, ir::Show{"m-head"});
     CHECK(!hidden.ok());
     CHECK(has_code(hidden, "missing-entity"));
 
     const Result radius =
-        dispatch(interpreter, operation::SetProperty{
-                                  operation::EntityRef::named("m"), "head-radius", "2"});
+        dispatch(interpreter, ir::SetProperty{
+                                  ir::EntityRef::named("m"), "head-radius", "2"});
     CHECK(radius.ok());
     CHECK(report_summary(radius) == "match#m updated: head-radius=2");
     const std::optional<Shape::Circle> resized_head = raw_circle(document, "m-head");
@@ -206,8 +223,8 @@ int main() {
     if (resized_head.has_value()) CHECK(length_value(resized_head->r) == 2.0F);
 
     const Result length =
-        dispatch(interpreter, operation::SetProperty{
-                                  operation::EntityRef::named("m"), "body-length", "5"});
+        dispatch(interpreter, ir::SetProperty{
+                                  ir::EntityRef::named("m"), "body-length", "5"});
     CHECK(length.ok());
     CHECK(report_summary(length) == "match#m updated: body-length=5");
     const std::optional<Shape::Rect> resized_body = raw_rect(document, "m-body");
@@ -218,11 +235,11 @@ int main() {
     }
 
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::EntityRef::named("m"), "class",
+                   ir::SetProperty{ir::EntityRef::named("m"), "class",
                                           "enemy active"})
               .ok());
     CHECK(dispatch(interpreter,
-                   operation::SetProperty{operation::EntityRef::named("m"), "opacity",
+                   ir::SetProperty{ir::EntityRef::named("m"), "opacity",
                                           "0.5"})
               .ok());
     const std::optional<SVGNode> styled_group = raw_node(document, "m");
@@ -235,75 +252,61 @@ int main() {
         }
     }
 
-    const Result zero = dispatch(interpreter, operation::SetProperty{
-                                               operation::EntityRef::named("m"),
+    const Result zero = dispatch(interpreter, ir::SetProperty{
+                                               ir::EntityRef::named("m"),
                                                "head-radius", "0"});
     CHECK(!zero.ok());
     CHECK(has_code(zero, "invalid-size"));
-    const Result bad_value = dispatch(interpreter, operation::SetProperty{
-                                                     operation::EntityRef::named("m"),
+    const Result bad_value = dispatch(interpreter, ir::SetProperty{
+                                                     ir::EntityRef::named("m"),
                                                      "body-length", "wide"});
     CHECK(!bad_value.ok());
     CHECK(has_code(bad_value, "invalid-size"));
     const Result unsupported =
-        dispatch(interpreter, operation::SetProperty{
-                                  operation::EntityRef::named("m"), "colour", "red"});
+        dispatch(interpreter, ir::SetProperty{
+                                  ir::EntityRef::named("m"), "colour", "red"});
     CHECK(!unsupported.ok());
     CHECK(has_code(unsupported, "unsupported-property"));
 
     const Result moved = dispatch(
         interpreter,
-        operation::Move{operation::EntityRef::named("m"),
+        ir::Move{ir::EntityRef::named("m"),
                         Length{3.0F, Length::Unit::UserUnit},
                         Length{4.0F, Length::Unit::UserUnit}});
     CHECK(moved.ok());
     CHECK(report_summary(moved).find("match#m moved by") != std::string::npos);
     const Result scaled =
-        dispatch(interpreter, operation::ScaleBy{operation::EntityRef::named("m"), 2.0F});
+        dispatch(interpreter, ir::ScaleBy{ir::EntityRef::named("m"), 2.0F});
     CHECK(scaled.ok());
     CHECK(report_summary(scaled).find("match#m scaled by 2") != std::string::npos);
 
-    CHECK(dispatch(interpreter, operation::Create{
-                          operation::CreateRect{
-                              "extra", Length{0.0F, Length::Unit::UserUnit},
-                              Length{0.0F, Length::Unit::UserUnit},
-                              Length{1.0F, Length::Unit::UserUnit},
-                              Length{1.0F, Length::Unit::UserUnit}, std::nullopt,
-                              operation::EntityRef::named("m"), true}})
+    CHECK(dispatch(interpreter,
+                   ir::CreateNode{"extra", "svg:rect",
+                                  ir::EntityRef::named("m"), true})
               .ok());
     CHECK(row(interpreter.tree(), "extra") != nullptr);
-    CHECK(row(interpreter.tree(), "m-head") == nullptr);
+    CHECK(row(interpreter.tree(), "m-head") != nullptr);
 
-    CHECK(dispatch(interpreter, operation::Undo{}).ok());
+    CHECK(dispatch(interpreter, ir::Undo{}).ok());
     CHECK(row(interpreter.tree(), "extra") == nullptr);
-    CHECK(dispatch(interpreter, operation::Redo{}).ok());
+    CHECK(dispatch(interpreter, ir::Redo{}).ok());
     CHECK(row(interpreter.tree(), "extra") != nullptr);
 
-    CHECK(dispatch(interpreter, operation::Create{
-                          operation::CreateRect{
-                              "c-head", Length{0.0F, Length::Unit::UserUnit},
-                              Length{0.0F, Length::Unit::UserUnit},
-                              Length{1.0F, Length::Unit::UserUnit},
-                              Length{1.0F, Length::Unit::UserUnit}, std::nullopt,
-                              operation::EntityRef::root(), false}})
+    CHECK(dispatch(interpreter, ir::CreateNode{"c-head", "svg:rect"})
               .ok());
     const std::vector<std::string> collision_words{"create", "match", "c", "1", "2", "in", "m"};
-    const auto colliding = interpreter.parse_operation(collision_words);
-    CHECK(colliding.has_value() && colliding->has_value());
-    if (colliding.has_value() && colliding->has_value()) {
-        const Result refused = interpreter.dispatch(**colliding);
-        CHECK(!refused.ok());
-    }
+    const Result refused = create_match(plugins, collision_words);
+    CHECK(!refused.ok());
     CHECK(!document.find("c").has_value());
     CHECK(document.find("c-head").has_value());
 
-    CHECK(dispatch(interpreter, operation::Save{std::string{SVG_EDITOR_MATCH_TEST_FILE}}).ok());
+    CHECK(dispatch(interpreter, ir::Save{std::string{SVG_EDITOR_MATCH_TEST_FILE}}).ok());
     CHECK(std::filesystem::exists(SVG_EDITOR_MATCH_TEST_FILE));
-    CHECK(dispatch(interpreter, operation::Read{std::string{SVG_EDITOR_MATCH_TEST_FILE}}).ok());
+    CHECK(dispatch(interpreter, ir::Read{std::string{SVG_EDITOR_MATCH_TEST_FILE}}).ok());
     const ir::TreeView loaded = interpreter.tree();
     CHECK(row(loaded, "m") != nullptr);
-    CHECK(row(loaded, "m-head") == nullptr);
-    CHECK(row(loaded, "m-body") == nullptr);
+    CHECK(row(loaded, "m-head") != nullptr);
+    CHECK(row(loaded, "m-body") != nullptr);
     CHECK(row(loaded, "extra") != nullptr);
 
     Interpreter restarted{document, planner};
@@ -312,7 +315,13 @@ int main() {
     restarted_plugins.load(SVG_EDITOR_MATCH_PLUGIN_DIR);
     const ir::Entity* restarted_match = row(restarted.tree(), "m");
     CHECK(restarted_match != nullptr);
-    if (restarted_match != nullptr) CHECK(restarted_match->type == "svg-editor.match");
+    if (restarted_match != nullptr) CHECK(restarted_match->type == "svg:g");
+    const std::optional<ir::Entity> restarted_virtual =
+        restarted.entity("m");
+    CHECK(restarted_virtual.has_value());
+    if (restarted_virtual) {
+        CHECK(restarted_virtual->type == "svg-editor.match");
+    }
 
     return failures == 0 ? 0 : 1;
 }
